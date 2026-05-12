@@ -1,0 +1,142 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+}
+
+model Company {
+  id                String   @id @default(uuid())
+  cnpj              String   @unique
+  companyName       String
+  stateRegistration String?  // Inscrição Estadual
+  uf                String?
+  taxRegime         String?  // SIMPLES, NORMAL
+  defaultEnvironment String  @default("HOMOLOGACAO") // HOMOLOGACAO, PRODUCAO
+  
+  users             User[]
+  certificates      DigitalCertificate[]
+  fiscalDocuments   FiscalDocument[]
+  syncStates        DFeSyncState[]
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@map("companies")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  companyId String
+  email     String   @unique
+  role      String   @default("USER") // ADMIN, USER
+
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+model DigitalCertificate {
+  id                String    @id @default(uuid())
+  companyId         String
+  type              String    @default("A1") // A1, A3
+  encryptedPfx      Bytes?    // Blob/Bytes of the encrypted PFX file
+  encryptedPassword String    // The encrypted password
+  validFrom         DateTime?
+  validUntil        DateTime?
+  subjectCnpj       String?
+  issuer            String?
+  serialNumber      String?
+  status            String    @default("ACTIVE") // ACTIVE, EXPIRED, REVOKED
+  lastValidatedAt   DateTime?
+
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("digital_certificates")
+}
+
+model FiscalDocument {
+  id              String   @id @default(uuid())
+  companyId       String
+  accessKey       String   @unique
+  model           String   @default("55")
+  series          String?
+  number          String?
+  issuerCnpj      String?
+  issuerName      String?
+  recipientCnpj   String?
+  recipientName   String?
+  totalValue      Float?
+  issueDate       DateTime?
+  type            String   @default("IN") // IN (Entrada), OUT (Saida)
+  sefazStatus     String   @default("AUTHORIZED") // AUTHORIZED, CANCELLED, DENIED
+  xmlUrl          String?  // S3 or Supabase Storage URL
+  protocol        String?
+  nsu             String?
+  source          String   @default("UPLOAD") // UPLOAD, DFE, EMISSAO
+
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  manifestations  ManifestationEvent[]
+  returnsAsOriginal ReturnInvoice[] @relation("OriginalDocument")
+  returnsAsGenerated ReturnInvoice[] @relation("GeneratedDocument")
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("fiscal_documents")
+}
+
+model DFeSyncState {
+  id          String   @id @default(uuid())
+  companyId   String   @unique
+  lastNsu     String   @default("0")
+  ultNsu      String   @default("0")
+  maxNsu      String   @default("0")
+  lastSyncAt  DateTime?
+  status      String   @default("IDLE") // IDLE, SYNCING, ERROR
+  error       String?
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  updatedAt   DateTime @updatedAt
+
+  @@map("dfe_sync_states")
+}
+
+model ManifestationEvent {
+  id          String   @id @default(uuid())
+  documentId  String
+  eventType   String   // CONFIRMACAO, CIENCIA, DESCONHECIMENTO, NAO_REALIZADA
+  protocol    String?
+  status      String   @default("PENDING") // PENDING, SUCCESS, ERROR
+  xmlUrl      String?
+
+  document    FiscalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime @default(now())
+
+  @@map("manifestation_events")
+}
+
+model ReturnInvoice {
+  id                  String   @id @default(uuid())
+  originalDocumentId  String
+  generatedDocumentId String?  @unique
+  status              String   @default("DRAFT") // DRAFT, VALIDATING, SIGNED, TRANSMITTED, AUTHORIZED, REJECTED, CANCELLED
+  reason              String?
+
+  originalDocument    FiscalDocument @relation("OriginalDocument", fields: [originalDocumentId], references: [id], onDelete: Cascade)
+  generatedDocument   FiscalDocument? @relation("GeneratedDocument", fields: [generatedDocumentId], references: [id], onDelete: SetNull)
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@map("return_invoices")
+}
