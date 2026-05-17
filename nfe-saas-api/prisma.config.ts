@@ -9,6 +9,9 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: process.env["DIRECT_URL"],
+    url:
+      process.env["DIRECT_URL"] ||
+      process.env["DATABASE_URL"] ||
+      "postgresql://root:rootpassword@localhost:5432/nfe_saas_db",
   },
 });

@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: nfe-arko-api
+    runtime: docker
+    rootDir: nfe-saas-api
+    plan: starter
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 8h
+      - key: CORS_ORIGIN
+        sync: false
+
+  - type: web
+    name: nfe-arko-web
+    runtime: docker
+    rootDir: nfe-saas-web
+    plan: starter
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false

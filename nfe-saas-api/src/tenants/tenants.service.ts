@@ -1,28 +1,52 @@
-import { Injectable, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class TenantsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(data: { cnpj: string; companyName: string }) {
-    const existing = await this.prisma.company.findUnique({
-      where: { cnpj: data.cnpj },
-    });
-
-    if (existing) {
-      throw new ConflictException('Empresa com este CNPJ já está cadastrada.');
-    }
-
-    return this.prisma.company.create({
-      data: {
-        cnpj: data.cnpj,
-        companyName: data.companyName,
+  async findById(id: string) {
+    const company = await this.prisma.company.findUnique({
+      where: { id },
+      include: {
+        certificates: {
+          where: { status: 'ACTIVE' },
+          select: {
+            id: true,
+            type: true,
+            validUntil: true,
+            subjectCnpj: true,
+            status: true,
+            lastValidatedAt: true,
+          },
+        },
+        syncStates: true,
       },
     });
+
+    if (!company) throw new NotFoundException('Empresa nao encontrada.');
+    return company;
   }
 
-  async findAll() {
-    return this.prisma.company.findMany();
+  async update(
+    id: string,
+    data: {
+      uf?: string;
+      stateRegistration?: string;
+      taxRegime?: string;
+      defaultEnvironment?: string;
+    },
+  ) {
+    await this.findById(id);
+
+    return this.prisma.company.update({
+      where: { id },
+      data: {
+        uf: data.uf?.toUpperCase(),
+        stateRegistration: data.stateRegistration,
+        taxRegime: data.taxRegime,
+        defaultEnvironment: data.defaultEnvironment,
+      },
+    });
   }
 }

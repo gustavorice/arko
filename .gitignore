@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+
+# builds
+dist/
+.next/
+out/
+build/
+*.tsbuildinfo
+
+# env and secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.pfx
+*.p12
+*.pem
+
+# logs
+*.log
+
+# OS/editor
+.DS_Store
+Thumbs.db

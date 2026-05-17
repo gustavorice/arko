@@ -1,53 +1,117 @@
-# NFeFlow SaaS - MVP Documentação
+# NFe Arko - MVP
 
-Este projeto é um SaaS B2B para gestão e auditoria de Notas Fiscais Eletrônicas (NF-e modelo 55) focado em empresas brasileiras.
+SaaS B2B para gestao de NF-e modelo 55. O MVP atual cobre cadastro de empresa, upload manual de XML, leitura basica da nota, rascunho de devolucao e custodia inicial de certificado A1.
 
-## 1. Configuração do Supabase (Banco de Dados)
+## O que funciona agora
 
-O sistema utiliza o **Supabase (PostgreSQL Serverless)**. Para configurar:
+- Cadastro/listagem de empresas via API.
+- Upload manual de XML `nfeProc`.
+- Consulta real de DF-e via `NFeDistribuicaoDFe` usando certificado A1. Para documentos reais do CNPJ, a empresa deve estar em ambiente `PRODUCAO`.
+- Validacao basica de chave de acesso e pertencimento ao CNPJ da empresa.
+- Listagem de documentos por empresa.
+- Criacao de rascunho de NF-e de devolucao.
+- Upload de certificado A1 `.pfx/.p12` com senha.
+- Validacao basica do PFX, validade e senha.
+- Armazenamento criptografado do PFX e da senha.
+- Controle de NSU por empresa em `DFeSyncState`.
+- Salvamento de resumo `resNFe` e XML completo quando retornado pela SEFAZ.
 
-1. Crie um projeto no [Supabase](https://supabase.com).
-2. Acesse `Project Settings > Database`.
-3. Pegue as Connection Strings e adicione no arquivo `nfe-saas-api/.env`:
+## O que ainda nao e emissao fiscal real
+
+- Manifestacao do destinatario.
+- Assinatura XMLDSig.
+- Transmissao para SEFAZ.
+- DANFE/PDF.
+- Autenticacao e isolamento multi-tenant com usuario logado.
+
+Notas de devolucao criadas no MVP ficam com status `DRAFT`. Elas ainda nao sao assinadas nem autorizadas pela SEFAZ.
+
+## Ambiente
+
+Crie `nfe-saas-api/.env`:
 
 ```env
-# Porta 6543 (PgBouncer) para a aplicação rodar
-DATABASE_URL="postgresql://postgres.[PROJETO]:[SENHA]@aws-1-us-east-1.pooler.supabase.com:6543/postgres?pgbouncer=true"
-
-# Porta 5432 (Direct) para rodar as migrations do Prisma
-DIRECT_URL="postgresql://postgres.[PROJETO]:[SENHA]@aws-1-us-east-1.pooler.supabase.com:5432/postgres"
+DATABASE_URL="postgresql://root:rootpassword@localhost:5432/nfe_saas_db"
+DIRECT_URL="postgresql://root:rootpassword@localhost:5432/nfe_saas_db"
+ENCRYPTION_KEY="troque-por-uma-chave-forte-com-32-ou-mais-caracteres"
+JWT_SECRET="troque-por-outra-chave-forte-com-32-ou-mais-caracteres"
+JWT_EXPIRES_IN="8h"
+CORS_ORIGIN="http://localhost:3000"
 ```
 
-## 2. Como Rodar as Migrations do Banco
+Com Supabase, use a connection string pooler em `DATABASE_URL` e a direct connection em `DIRECT_URL`.
 
-Sempre que a modelagem no arquivo `schema.prisma` mudar, rode:
+Crie `nfe-saas-web/.env.local`:
+
+```env
+NEXT_PUBLIC_API_URL="http://localhost:3001"
+```
+
+## Rodar
+
+API:
+
 ```bash
-npx prisma migrate dev --name <nome_da_alteracao>
-```
-Isso aplicará as tabelas no Supabase.
-
-## 3. Chave de Criptografia (KMS / Encryption Key)
-
-Para o Certificado A1, a senha e o arquivo PFX **NÃO podem ser salvos em texto puro**.
-Você deve configurar uma variável de ambiente chamada `ENCRYPTION_KEY` com 32 caracteres seguros no seu servidor.
-
-```env
-ENCRYPTION_KEY="sua_chave_secreta_aleatoria_aqui"
+cd nfe-saas-api
+npm ci
+npx prisma generate
+npm run start:dev
 ```
 
-## 4. Testando com Upload de XML Manual (Fluxo MVP)
+Web:
 
-A primeira etapa do MVP permite que você gerencie NF-e sem ter um Certificado A1 integrado.
-Acesse o endpoint `POST /documents/upload-xml` via API enviando o `tenantId` e o arquivo `.xml` extraído de uma NF-e aprovada pela SEFAZ. O sistema fará o parser, validará as assinaturas, CNPJ e gravará no banco.
+```bash
+cd nfe-saas-web
+npm ci
+npm run dev
+```
 
-## 5. Como Conectar Certificado A1
+## Endpoints principais
 
-Na segunda etapa, o frontend fará upload do `.pfx`.
-A API receberá o binário, verificará se é válido, extrairá o CNPJ e salvará criptografado no banco (`encryptedPfx` e `encryptedPassword`). 
-Somente então o sistema estará apto a ler notas diretamente da SEFAZ pelo NSU via `DFeService`.
+- `POST /auth/register`
+- `POST /auth/login`
+- `GET /auth/me`
+- `GET /tenants`
+- `POST /documents/upload-xml`
+- `GET /documents?companyId=<id>`
+- `POST /documents/:id/return-invoice`
+- `POST /companies/:companyId/certificate`
+- `GET /companies/:companyId/certificate`
+- `DELETE /companies/:companyId/certificate`
+- `POST /companies/:companyId/dfe/sync`
 
-## 6. Homologação vs Produção
+Todos os endpoints fiscais exigem `Authorization: Bearer <token>`.
 
-Cada empresa (`Company`) cadastrada possui uma flag `defaultEnvironment`.
-- **Homologação:** Para notas criadas para teste e simulação de devoluções. Não têm valor fiscal. A Sefaz retorna um status específico para homologação.
-- **Produção:** Só deve ser alterado após testes, credenciamento do CNPJ na Sefaz do estado, e a confirmação via API. Notas geradas aqui têm peso legal. NUNCA misture bases de teste com produção.
+## Deploy
+
+Arquivos prontos:
+
+- `nfe-saas-api/Dockerfile`
+- `nfe-saas-web/Dockerfile`
+- `docker-compose.prod.example.yml`
+- `render.yaml`
+- `.env.production.example`
+
+Antes de subir, configure:
+
+- `DATABASE_URL` e `DIRECT_URL` do Postgres/Supabase.
+- `ENCRYPTION_KEY` forte e persistente. Se trocar, certificados salvos deixam de abrir.
+- `JWT_SECRET` forte e diferente da chave de criptografia.
+- `CORS_ORIGIN` com o dominio do frontend.
+- `NEXT_PUBLIC_API_URL` com o dominio da API.
+
+Em deploy novo, rode as migrations antes de liberar o app:
+
+```bash
+cd nfe-saas-api
+npx prisma migrate deploy
+```
+
+## Proximos passos fiscais
+
+1. Implementar autenticacao e RBAC.
+2. Mover a consulta DF-e para worker com fila e backoff para evitar consumo indevido.
+3. Implementar manifestacao do destinatario.
+4. Implementar assinatura e transmissao de NF-e de devolucao em homologacao.
+5. Gerar DANFE a partir do XML autorizado.
+6. Mover XML completo para storage seguro ou criptografia dedicada em repouso.

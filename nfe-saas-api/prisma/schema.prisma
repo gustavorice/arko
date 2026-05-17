@@ -30,6 +30,8 @@ model User {
   id        String   @id @default(uuid())
   companyId String
   email     String   @unique
+  name      String?
+  passwordHash String?
   role      String   @default("USER") // ADMIN, USER
 
   company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -78,6 +80,7 @@ model FiscalDocument {
   type            String   @default("IN") // IN (Entrada), OUT (Saida)
   sefazStatus     String   @default("AUTHORIZED") // AUTHORIZED, CANCELLED, DENIED
   xmlUrl          String?  // S3 or Supabase Storage URL
+  xmlContent      String?
   protocol        String?
   nsu             String?
   source          String   @default("UPLOAD") // UPLOAD, DFE, EMISSAO

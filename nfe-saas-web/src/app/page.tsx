@@ -1,126 +1,302 @@
 "use client";
 
-import React, { useState, useRef, useMemo } from 'react';
-import { 
-  Receipt, 
-  FileText, 
-  Settings, 
-  Search, 
-  Bell, 
-  UploadCloud, 
-  CheckCircle2, 
-  AlertCircle,
-  Loader2,
-  RefreshCcw,
+import Image from "next/image";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
   ArrowRightLeft,
-  Plus
-} from 'lucide-react';
+  Building2,
+  Calendar,
+  CheckCircle2,
+  FileKey,
+  FileText,
+  Loader2,
+  LogOut,
+  Receipt,
+  RefreshCcw,
+  Search,
+  Settings,
+  ShieldCheck,
+  UploadCloud,
+} from "lucide-react";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+
+type Tab = "notas" | "devolucoes" | "boletos" | "configuracoes";
+type AuthMode = "login" | "register";
+
+type Session = {
+  accessToken: string;
+  user: {
+    email: string;
+    companyId: string;
+    company?: CompanySettings;
+  };
+};
+
+type CompanySettings = {
+  id: string;
+  companyName: string;
+  cnpj: string;
+  uf?: string;
+  stateRegistration?: string;
+  taxRegime?: string;
+  defaultEnvironment?: "HOMOLOGACAO" | "PRODUCAO";
+  certificates?: Array<{ validUntil?: string; status: string; subjectCnpj?: string }>;
+};
+
+type InvoiceRow = {
+  id: string;
+  key: string;
+  party: string;
+  rawValue: number;
+  date: string;
+  issueDateIso?: string;
+  status: string;
+  type: "IN" | "OUT";
+};
 
 export default function Dashboard() {
-  const [activeTab, setActiveTab] = useState<'notas' | 'devolucoes' | 'boletos'>('notas');
-  const [isUploading, setIsUploading] = useState(false);
+  const [isBooting, setIsBooting] = useState(true);
+  const [session, setSession] = useState<Session | null>(() => {
+    if (typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem("nfe-arko-session");
+    return raw ? JSON.parse(raw) : null;
+  });
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [authForm, setAuthForm] = useState({
+    email: "",
+    password: "",
+    name: "",
+    companyName: "",
+    cnpj: "",
+    uf: "",
+  });
+  const [activeTab, setActiveTab] = useState<Tab>("notas");
+  const [company, setCompany] = useState<CompanySettings | null>(session?.user.company || null);
+  const [companyDraft, setCompanyDraft] = useState({
+    uf: session?.user.company?.uf || "",
+    stateRegistration: session?.user.company?.stateRegistration || "",
+    taxRegime: session?.user.company?.taxRegime || "SIMPLES",
+    defaultEnvironment: session?.user.company?.defaultEnvironment || "HOMOLOGACAO",
+  });
+  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
+  const [naturezaOperacao, setNaturezaOperacao] = useState("Devolucao de compra");
+  const [cfop, setCfop] = useState("5202");
+  const [certificatePassword, setCertificatePassword] = useState("");
+  const [certificateStatus, setCertificateStatus] = useState("Nenhum certificado carregado nesta sessao.");
+  const [filters, setFilters] = useState({
+    month: String(new Date().getMonth() + 1).padStart(2, "0"),
+    year: String(new Date().getFullYear()),
+    type: "ALL",
+    status: "ALL",
+    search: "",
+  });
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
+  const [isUploadingXml, setIsUploadingXml] = useState(false);
   const [isGeneratingReturn, setIsGeneratingReturn] = useState(false);
-  const [companyId, setCompanyId] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isUploadingCertificate, setIsUploadingCertificate] = useState(false);
+  const [isSyncingDfe, setIsSyncingDfe] = useState(false);
+  const [isSavingCompany, setIsSavingCompany] = useState(false);
+  const xmlInputRef = useRef<HTMLInputElement>(null);
+  const certificateInputRef = useRef<HTMLInputElement>(null);
+  const companyId = session?.user.companyId || "";
 
-  // Estados do formulário de Devolução
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
-  const [naturezaOperacao, setNaturezaOperacao] = useState('Devolução de Compra');
-  const [cfop, setCfop] = useState('5202');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIsBooting(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
 
-  const [invoices, setInvoices] = useState<any[]>([]);
+  useEffect(() => {
+    if (session) void loadCompany();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.accessToken]);
 
-  const totalGasto = useMemo(() => {
-    return invoices.reduce((acc, curr) => acc + curr.rawValue, 0);
-  }, [invoices]);
-
-  const handleUploadClick = () => {
-    if (!companyId) {
-      alert("Por favor, informe o ID da empresa no canto superior direito.");
-      return;
-    }
-    fileInputRef.current?.click();
+  const authFetch = (input: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    if (session?.accessToken) headers.set("Authorization", `Bearer ${session.accessToken}`);
+    return fetch(`${API_URL}${input}`, { ...init, headers });
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const mapDocument = (doc: any): InvoiceRow => {
+    const issueDateIso = doc.issueDate || undefined;
+    return {
+      id: doc.id,
+      key: doc.accessKey,
+      party: doc.type === "OUT" ? doc.recipientName || "Destino nao informado" : doc.issuerName || "Emitente nao informado",
+      rawValue: doc.totalValue || 0,
+      date: issueDateIso ? new Date(issueDateIso).toLocaleDateString("pt-BR") : "-",
+      issueDateIso,
+      status: doc.sefazStatus,
+      type: doc.type,
+    };
+  };
 
-    setIsUploading(true);
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('companyId', companyId);
+  const filteredInvoices = useMemo(() => {
+    return invoices.filter((invoice) => {
+      const issueDate = invoice.issueDateIso ? new Date(invoice.issueDateIso) : null;
+      const month = issueDate ? String(issueDate.getMonth() + 1).padStart(2, "0") : "";
+      const year = issueDate ? String(issueDate.getFullYear()) : "";
+      const text = `${invoice.party} ${invoice.key}`.toLowerCase();
 
+      if (filters.month !== "ALL" && month !== filters.month) return false;
+      if (filters.year && year !== filters.year) return false;
+      if (filters.type !== "ALL" && invoice.type !== filters.type) return false;
+      if (filters.status !== "ALL" && invoice.status !== filters.status) return false;
+      if (filters.search && !text.includes(filters.search.toLowerCase())) return false;
+      return true;
+    });
+  }, [filters, invoices]);
+
+  const totalValue = useMemo(
+    () => filteredInvoices.reduce((acc, invoice) => acc + invoice.rawValue, 0),
+    [filteredInvoices],
+  );
+
+  const entradaValue = useMemo(
+    () => filteredInvoices.filter((invoice) => invoice.type === "IN").reduce((acc, invoice) => acc + invoice.rawValue, 0),
+    [filteredInvoices],
+  );
+
+  const saidaValue = useMemo(
+    () => filteredInvoices.filter((invoice) => invoice.type === "OUT").reduce((acc, invoice) => acc + invoice.rawValue, 0),
+    [filteredInvoices],
+  );
+
+  const submitAuth = async () => {
+    setIsAuthLoading(true);
     try {
-      const response = await fetch('http://localhost:3001/documents/upload-xml', {
-        method: 'POST',
-        body: formData,
+      const response = await fetch(`${API_URL}/auth/${authMode}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(authForm),
       });
-
       const result = await response.json();
-
-      if (!response.ok) throw new Error(result.message || 'Erro ao processar arquivo.');
-
-      const doc = result.document;
-      setInvoices((prev) => [
-        {
-          id: doc.id,
-          key: doc.accessKey,
-          supplier: doc.issuerName || 'Desconhecido',
-          rawValue: doc.totalValue,
-          date: new Date(doc.issueDate).toLocaleDateString('pt-BR'),
-          status: doc.sefazStatus === 'AUTHORIZED' ? 'CONFIRMADA' : 'PENDENTE',
-          type: doc.type // IN ou OUT
-        },
-        ...prev,
-      ]);
-      alert('Nota de Entrada processada com sucesso!');
+      if (!response.ok) throw new Error(result.message || "Erro ao autenticar.");
+      setSession(result);
+      setCompany(result.user.company || null);
+      window.localStorage.setItem("nfe-arko-session", JSON.stringify(result));
     } catch (error: any) {
       alert(error.message);
     } finally {
-      setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      setIsAuthLoading(false);
     }
   };
 
-  const handleGenerateReturn = async () => {
+  const logout = () => {
+    setSession(null);
+    setInvoices([]);
+    setCompany(null);
+    window.localStorage.removeItem("nfe-arko-session");
+  };
+
+  const loadCompany = async () => {
+    const response = await authFetch("/tenants");
+    const result = await response.json();
+    if (!response.ok) return;
+
+    setCompany(result);
+    setCompanyDraft({
+      uf: result.uf || "",
+      stateRegistration: result.stateRegistration || "",
+      taxRegime: result.taxRegime || "SIMPLES",
+      defaultEnvironment: result.defaultEnvironment || "HOMOLOGACAO",
+    });
+
+    const activeCert = result.certificates?.[0];
+    if (activeCert?.validUntil) {
+      setCertificateStatus(`A1 ativo ate ${new Date(activeCert.validUntil).toLocaleDateString("pt-BR")}`);
+    }
+  };
+
+  const saveCompany = async () => {
+    setIsSavingCompany(true);
+    try {
+      const response = await authFetch("/tenants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(companyDraft),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Erro ao salvar empresa.");
+      setCompany(result);
+      alert("Configurações fiscais salvas.");
+    } catch (error: any) {
+      alert(error.message);
+    } finally {
+      setIsSavingCompany(false);
+    }
+  };
+
+  const loadInvoices = async () => {
+    const response = await authFetch(`/documents?companyId=${companyId}`);
+    const result = await response.json();
+    if (!response.ok) {
+      alert(result.message || "Erro ao carregar notas.");
+      return;
+    }
+    setInvoices(result.map(mapDocument));
+  };
+
+  const syncDfe = async () => {
+    setIsSyncingDfe(true);
+    try {
+      const response = await authFetch(`/companies/${companyId}/dfe/sync`, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Erro ao consultar SEFAZ.");
+      alert(`Consulta DF-e concluida. Encontrados: ${result.documentsFound}. Salvos: ${result.documentsSaved}.`);
+      await loadInvoices();
+    } catch (error: any) {
+      alert(error.message);
+    } finally {
+      setIsSyncingDfe(false);
+    }
+  };
+
+  const uploadXml = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setIsUploadingXml(true);
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("companyId", companyId);
+
+    try {
+      const response = await authFetch("/documents/upload-xml", {
+        method: "POST",
+        body: formData,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Erro ao processar XML.");
+      setInvoices((current) => [mapDocument(result.document), ...current]);
+      alert("XML processado e salvo.");
+    } catch (error: any) {
+      alert(error.message);
+    } finally {
+      setIsUploadingXml(false);
+      if (xmlInputRef.current) xmlInputRef.current.value = "";
+    }
+  };
+
+  const createReturnInvoice = async () => {
     if (!selectedInvoiceId) {
-      alert("Selecione uma nota fiscal de entrada.");
+      alert("Selecione uma nota de entrada.");
       return;
     }
 
     setIsGeneratingReturn(true);
     try {
-      const response = await fetch(`http://localhost:3001/documents/${selectedInvoiceId}/return-invoice`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cfop,
-          naturezaOperacao
-        })
+      const response = await authFetch(`/documents/${selectedInvoiceId}/return-invoice`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cfop, naturezaOperacao }),
       });
-
       const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Erro ao emitir devolução.');
-
-      const doc = result.returnInvoice.generatedDoc;
-      
-      // Adiciona a nota de saída na tabela principal também!
-      setInvoices((prev) => [
-        {
-          id: doc.id,
-          key: doc.accessKey,
-          supplier: `PARA: ${doc.recipientName || 'Desconhecido'} (DEVOLUÇÃO)`,
-          rawValue: doc.totalValue,
-          date: new Date(doc.issueDate).toLocaleDateString('pt-BR'),
-          status: 'CONFIRMADA', // Simulado
-          type: 'OUT'
-        },
-        ...prev,
-      ]);
-
-      alert('Sucesso! NF-e de Devolução emitida e transmitida (Simulação) para a SEFAZ!');
-      setActiveTab('notas'); // Volta para a tela inicial para ver a nota gerada
+      if (!response.ok) throw new Error(result.message || "Erro ao gerar devolucao.");
+      setInvoices((current) => [mapDocument(result.returnInvoice.generatedDoc), ...current]);
+      alert("XML de devolucao gerado. Falta assinar/transmitir para autorizar na SEFAZ.");
+      setActiveTab("notas");
     } catch (error: any) {
       alert(error.message);
     } finally {
@@ -128,260 +304,481 @@ export default function Dashboard() {
     }
   };
 
+  const uploadCertificate = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!certificatePassword) {
+      alert("Informe a senha do certificado A1.");
+      return;
+    }
+
+    setIsUploadingCertificate(true);
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("password", certificatePassword);
+
+    try {
+      const response = await authFetch(`/companies/${companyId}/certificate`, {
+        method: "POST",
+        body: formData,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Erro ao validar certificado.");
+      setCertificateStatus(`A1 ativo ate ${new Date(result.certificate.validUntil).toLocaleDateString("pt-BR")}`);
+      await loadCompany();
+      alert("Certificado A1 validado e salvo com seguranca.");
+    } catch (error: any) {
+      alert(error.message);
+    } finally {
+      setIsUploadingCertificate(false);
+      if (certificateInputRef.current) certificateInputRef.current.value = "";
+    }
+  };
+
+  const removeCertificate = async () => {
+    const response = await authFetch(`/companies/${companyId}/certificate`, { method: "DELETE" });
+    const result = await response.json();
+    if (!response.ok) {
+      alert(result.message || "Erro ao remover certificado.");
+      return;
+    }
+    setCertificateStatus(result.removed ? "Certificado removido." : "Nenhum certificado ativo encontrado.");
+    await loadCompany();
+  };
+
+  if (isBooting) return <BootScreen />;
+  if (!session) {
+    return (
+      <AuthScreen
+        authMode={authMode}
+        setAuthMode={setAuthMode}
+        authForm={authForm}
+        setAuthForm={setAuthForm}
+        submitAuth={submitAuth}
+        isAuthLoading={isAuthLoading}
+      />
+    );
+  }
+
   return (
-    <div className="flex h-screen bg-slate-50 font-sans text-slate-900">
-      
-      {/* Sidebar */}
-      <aside className="w-64 bg-slate-950 text-slate-300 flex flex-col transition-all duration-300 shadow-xl z-10">
-        <div className="p-6 flex items-center space-x-3">
-          <div className="w-10 h-10 flex items-center justify-center">
-            <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" className="w-full h-full rounded-lg shadow-lg shadow-blue-900/30">
-              <rect width="200" height="200" fill="#000a5c"/>
-              <path d="M100 45 L45 135 L70 140 L100 85 L130 140 L155 135 Z" fill="#ffffff"/>
-              <path d="M35 150 Q100 110 165 150" fill="none" stroke="#0066ff" strokeWidth="12" strokeLinecap="round"/>
-            </svg>
+    <div className="flex h-screen bg-[#f3f6fb] text-slate-950">
+      <aside className="flex w-72 flex-col bg-[#050b2f] text-slate-300">
+        <div className="border-b border-white/10 px-6 py-6">
+          <div className="flex items-center gap-3">
+            <Image src="/arko-mark.png" alt="Arko" width={42} height={42} className="h-10 w-10 object-contain" priority />
+            <div>
+              <div className="text-xl font-black text-white">NFe Arko</div>
+              <div className="text-xs uppercase tracking-[0.2em] text-blue-100/60">Fiscal OS</div>
+            </div>
           </div>
-          <span className="text-white font-bold text-xl tracking-tight">Nfe-Arko</span>
         </div>
-
-        <nav className="flex-1 px-4 py-4 space-y-2">
-          <button 
-            onClick={() => setActiveTab('notas')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${activeTab === 'notas' ? 'bg-blue-600/10 text-blue-400' : 'hover:bg-slate-900 hover:text-white'}`}
-          >
-            <FileText className="w-5 h-5" />
-            <span className="font-medium">Gestão de Notas</span>
-          </button>
-          
-          <button 
-            onClick={() => setActiveTab('devolucoes')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${activeTab === 'devolucoes' ? 'bg-blue-600/10 text-blue-400' : 'hover:bg-slate-900 hover:text-white'}`}
-          >
-            <ArrowRightLeft className="w-5 h-5" />
-            <span className="font-medium">Devoluções</span>
-          </button>
-
-          <button 
-            onClick={() => setActiveTab('boletos')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${activeTab === 'boletos' ? 'bg-blue-600/10 text-blue-400' : 'hover:bg-slate-900 hover:text-white'}`}
-          >
-            <Receipt className="w-5 h-5" />
-            <span className="font-medium">Boletos</span>
-          </button>
-
-          <div className="pt-4 mt-4 border-t border-slate-800"></div>
-
-          <button className="w-full flex items-center space-x-3 px-4 py-3 hover:bg-slate-900 rounded-xl transition-colors hover:text-white">
-            <Settings className="w-5 h-5" />
-            <span className="font-medium">Configurações</span>
-          </button>
+        <nav className="flex-1 space-y-2 px-4 py-5">
+          <NavButton active={activeTab === "notas"} icon={<FileText />} label="Notas" onClick={() => setActiveTab("notas")} />
+          <NavButton active={activeTab === "devolucoes"} icon={<ArrowRightLeft />} label="Devolucoes" onClick={() => setActiveTab("devolucoes")} />
+          <NavButton active={activeTab === "boletos"} icon={<Receipt />} label="Boletos" onClick={() => setActiveTab("boletos")} />
+          <NavButton active={activeTab === "configuracoes"} icon={<Settings />} label="Configuracoes" onClick={() => setActiveTab("configuracoes")} />
         </nav>
+        <div className="m-4 rounded-lg border border-white/10 bg-white/5 p-4">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <ShieldCheck className="h-4 w-4 text-blue-300" />
+            {company?.defaultEnvironment === "PRODUCAO" ? "Produção" : "Homologação"}
+          </div>
+          <div className="mt-2 text-xs leading-5 text-blue-100/60">
+            DF-e real exige produção. XML manual e geração de devolução funcionam no fluxo interno.
+          </div>
+        </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col overflow-hidden relative">
-        
-        {/* Header */}
-        <header className="h-20 bg-white border-b border-slate-200 flex items-center justify-between px-8 z-10">
-          <h1 className="text-2xl font-bold text-slate-800 tracking-tight">
-            {activeTab === 'notas' && 'Monitor de Notas Fiscais'}
-            {activeTab === 'devolucoes' && 'Central de Devoluções'}
-            {activeTab === 'boletos' && 'Gestão de Boletos'}
-          </h1>
-          
-          <div className="flex items-center space-x-4">
-             <div className="flex items-center space-x-2 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 focus-within:border-blue-500 focus-within:bg-white transition-colors">
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Company ID:</span>
-                <input 
-                  type="text" 
-                  value={companyId}
-                  onChange={(e) => setCompanyId(e.target.value)}
-                  placeholder="Cole o UUID aqui" 
-                  className="bg-transparent border-none outline-none text-sm w-56 text-slate-700"
-                />
-             </div>
-             <button className="relative p-2 text-slate-400 hover:text-slate-600 transition-colors">
-              <Bell className="w-5 h-5" />
-            </button>
+      <main className="flex flex-1 flex-col overflow-hidden">
+        <header className="flex h-20 items-center justify-between border-b border-slate-200 bg-white px-8">
+          <div>
+            <h1 className="text-2xl font-black tracking-tight">
+              {activeTab === "notas" && "Monitor de NF-e"}
+              {activeTab === "devolucoes" && "Central de devoluções"}
+              {activeTab === "boletos" && "Boletos"}
+              {activeTab === "configuracoes" && "Configurações fiscais"}
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">{company?.companyName || session.user.email}</p>
           </div>
+          <button onClick={logout} className="flex items-center gap-2 rounded-lg bg-slate-100 px-4 py-2 font-semibold text-slate-700">
+            <LogOut className="h-4 w-4" />
+            Sair
+          </button>
         </header>
 
-        {/* Dashboard Views */}
-        <div className="flex-1 overflow-y-auto p-8">
-          
-          {/* TAB: NOTAS */}
-          {activeTab === 'notas' && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-              <div className="grid grid-cols-3 gap-6 mb-8">
-                <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-6 rounded-2xl shadow-lg shadow-blue-600/20 text-white relative overflow-hidden">
-                  <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-white opacity-10 rounded-full blur-2xl"></div>
-                  <div className="text-blue-100 text-sm font-medium mb-1">Volume Financeiro Movimentado</div>
-                  <div className="text-4xl font-bold tracking-tight">
-                    {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(totalGasto)}
+        <section className="flex-1 overflow-y-auto p-8">
+          {activeTab === "notas" && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-4 gap-4">
+                <Metric label="Total filtrado" value={formatCurrency(totalValue)} tone="blue" />
+                <Metric label="Entradas" value={formatCurrency(entradaValue)} tone="white" />
+                <Metric label="Saídas/devoluções" value={formatCurrency(saidaValue)} tone="white" />
+                <Metric label="Notas" value={String(filteredInvoices.length)} tone="white" />
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="grid grid-cols-[1.4fr_120px_120px_150px_150px_auto] gap-3">
+                  <FilterInput icon={<Search />} value={filters.search} onChange={(value) => setFilters({ ...filters, search: value })} placeholder="Buscar por emitente ou chave" />
+                  <Select value={filters.month} onChange={(value) => setFilters({ ...filters, month: value })}>
+                    <option value="ALL">Todos</option>
+                    {Array.from({ length: 12 }).map((_, index) => (
+                      <option key={index + 1} value={String(index + 1).padStart(2, "0")}>
+                        {String(index + 1).padStart(2, "0")}
+                      </option>
+                    ))}
+                  </Select>
+                  <FilterInput icon={<Calendar />} value={filters.year} onChange={(value) => setFilters({ ...filters, year: value })} placeholder="Ano" />
+                  <Select value={filters.type} onChange={(value) => setFilters({ ...filters, type: value })}>
+                    <option value="ALL">Tipo</option>
+                    <option value="IN">Entrada</option>
+                    <option value="OUT">Saída</option>
+                  </Select>
+                  <Select value={filters.status} onChange={(value) => setFilters({ ...filters, status: value })}>
+                    <option value="ALL">Status</option>
+                    <option value="AUTHORIZED">Autorizada</option>
+                    <option value="XML_GENERATED">XML gerado</option>
+                    <option value="DRAFT">Rascunho</option>
+                  </Select>
+                  <div className="flex gap-2">
+                    <input ref={xmlInputRef} type="file" accept=".xml" className="hidden" onChange={uploadXml} />
+                    <IconButton label="Carregar" onClick={loadInvoices} icon={<RefreshCcw />} />
+                    <IconButton label="SEFAZ" onClick={syncDfe} icon={isSyncingDfe ? <Loader2 className="animate-spin" /> : <RefreshCcw />} color="green" />
+                    <IconButton label="XML" onClick={() => xmlInputRef.current?.click()} icon={isUploadingXml ? <Loader2 className="animate-spin" /> : <UploadCloud />} color="blue" />
                   </div>
                 </div>
-                
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-center items-center">
-                  <div className="text-slate-500 text-sm font-medium mb-1">Notas na Sessão Atual</div>
-                  <div className="text-3xl font-bold text-slate-800">{invoices.length}</div>
-                </div>
+              </div>
 
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-center">
-                  <input type="file" accept=".xml" className="hidden" ref={fileInputRef} onChange={handleFileChange} />
-                  <button 
-                    onClick={handleUploadClick}
-                    disabled={isUploading}
-                    className="w-full py-3 bg-slate-100 hover:bg-blue-50 text-blue-600 font-semibold rounded-xl transition-colors flex items-center justify-center space-x-2 border border-dashed border-blue-200 hover:border-blue-400"
-                  >
-                    {isUploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <UploadCloud className="w-5 h-5" />}
-                    <span>{isUploading ? 'Processando XML...' : 'Upload de NF-e (XML)'}</span>
+              <InvoiceTable invoices={filteredInvoices} />
+            </div>
+          )}
+
+          {activeTab === "devolucoes" && (
+            <div className="grid grid-cols-[1fr_360px] gap-6">
+              <div className="rounded-lg border border-slate-200 bg-white p-8 shadow-sm">
+                <h2 className="text-xl font-black">Gerar NF-e de devolução</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  A partir do XML completo da nota original, o sistema gera o XML de devolução com referência à chave original.
+                  A autorização SEFAZ exige a próxima etapa: assinatura e transmissão com certificado A1.
+                </p>
+                <div className="mt-8 space-y-5">
+                  <label className="block text-sm font-semibold">
+                    Nota original
+                    <select value={selectedInvoiceId} onChange={(event) => setSelectedInvoiceId(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                      <option value="">Selecione uma nota de entrada</option>
+                      {invoices.filter((invoice) => invoice.type === "IN").map((invoice) => (
+                        <option key={invoice.id} value={invoice.id}>{invoice.party} - {formatCurrency(invoice.rawValue)}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-4">
+                    <Input label="Natureza da operação" value={naturezaOperacao} onChange={setNaturezaOperacao} />
+                    <label className="block text-sm font-semibold">
+                      CFOP
+                      <select value={cfop} onChange={(event) => setCfop(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                        <option value="5202">5202 - Dentro do estado</option>
+                        <option value="5201">5201 - Industrialização</option>
+                        <option value="6202">6202 - Interestadual</option>
+                      </select>
+                    </label>
+                  </div>
+                  <button onClick={createReturnInvoice} className="rounded-lg bg-blue-700 px-5 py-3 font-black text-white shadow-lg shadow-blue-700/20">
+                    {isGeneratingReturn ? "Gerando XML..." : "Gerar XML de devolução"}
                   </button>
                 </div>
               </div>
-
-              <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50/80 text-slate-500 text-xs uppercase tracking-wider border-b border-slate-100">
-                      <th className="px-6 py-4 font-semibold">Tipo</th>
-                      <th className="px-6 py-4 font-semibold">Origem / Destino</th>
-                      <th className="px-6 py-4 font-semibold">Chave de Acesso</th>
-                      <th className="px-6 py-4 font-semibold">Data</th>
-                      <th className="px-6 py-4 font-semibold">Valor</th>
-                      <th className="px-6 py-4 font-semibold">Status SEFAZ</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {invoices.length === 0 && (
-                      <tr>
-                        <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
-                          Você ainda não fez upload de nenhuma nota nesta sessão.
-                        </td>
-                      </tr>
-                    )}
-                    {invoices.map((invoice, i) => (
-                      <tr key={i} className={`hover:bg-slate-50 transition-colors ${invoice.type === 'OUT' ? 'bg-orange-50/30' : ''}`}>
-                        <td className="px-6 py-4">
-                           {invoice.type === 'OUT' ? (
-                             <span className="px-2 py-1 bg-orange-100 text-orange-700 text-xs font-bold rounded">SAÍDA</span>
-                           ) : (
-                             <span className="px-2 py-1 bg-blue-100 text-blue-700 text-xs font-bold rounded">ENTRADA</span>
-                           )}
-                        </td>
-                        <td className="px-6 py-4">
-                          <div className="font-semibold text-slate-800">{invoice.supplier}</div>
-                        </td>
-                        <td className="px-6 py-4">
-                          <code className="text-xs text-slate-500 bg-slate-100 px-2 py-1.5 rounded border border-slate-200">
-                            {invoice.key.substring(0, 15)}...
-                          </code>
-                        </td>
-                        <td className="px-6 py-4 text-sm text-slate-600">{invoice.date}</td>
-                        <td className="px-6 py-4 text-sm font-bold text-slate-800">
-                          {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(invoice.rawValue)}
-                        </td>
-                        <td className="px-6 py-4">
-                          <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 text-xs font-semibold border border-emerald-100">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Confirmada</span>
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="rounded-lg border border-blue-100 bg-blue-50 p-6 text-blue-950">
+                <ArrowRightLeft className="h-8 w-8" />
+                <h3 className="mt-4 text-lg font-black">O que já acontece</h3>
+                <p className="mt-3 text-sm leading-6">
+                  A devolução deixa de ser só um registro visual. Ela passa a criar um XML com `finNFe=4` e `NFref` apontando para a nota original.
+                </p>
               </div>
             </div>
           )}
 
-          {/* TAB: DEVOLUÇÕES */}
-          {activeTab === 'devolucoes' && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-4xl mx-auto">
-              <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-8">
-                <div className="flex items-center justify-between mb-8">
-                  <div>
-                    <h2 className="text-xl font-bold text-slate-800">Emitir NF-e de Devolução</h2>
-                    <p className="text-sm text-slate-500 mt-1">Selecione uma nota de entrada válida para inverter a operação e transmitir para a Sefaz.</p>
-                  </div>
-                  <div className="p-3 bg-blue-50 text-blue-600 rounded-xl border border-blue-100">
-                    <AlertCircle className="w-6 h-6" />
-                  </div>
+          {activeTab === "configuracoes" && (
+            <div className="grid grid-cols-[1fr_1fr] gap-6">
+              <div className="rounded-lg border border-slate-200 bg-white p-8 shadow-sm">
+                <div className="flex items-center gap-3">
+                  <Building2 className="h-6 w-6 text-blue-600" />
+                  <h2 className="text-xl font-black">Empresa e ambiente</h2>
                 </div>
-
-                <div className="space-y-6">
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-2">Nota Fiscal de Entrada Original</label>
-                    <select 
-                      value={selectedInvoiceId}
-                      onChange={(e) => setSelectedInvoiceId(e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none transition-all"
-                    >
-                      <option value="">Selecione uma nota de entrada...</option>
-                      {invoices.filter(inv => inv.type === 'IN' || !inv.type).map(inv => (
-                        <option key={inv.id} value={inv.id}>
-                          {inv.supplier} - {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(inv.rawValue)}
-                        </option>
-                      ))}
+                <div className="mt-8 grid grid-cols-2 gap-4">
+                  <Input label="UF" value={companyDraft.uf} onChange={(value) => setCompanyDraft({ ...companyDraft, uf: value.toUpperCase().slice(0, 2) })} />
+                  <Input label="Inscrição Estadual" value={companyDraft.stateRegistration} onChange={(value) => setCompanyDraft({ ...companyDraft, stateRegistration: value })} />
+                  <label className="block text-sm font-semibold">
+                    Regime
+                    <select value={companyDraft.taxRegime} onChange={(event) => setCompanyDraft({ ...companyDraft, taxRegime: event.target.value })} className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                      <option value="SIMPLES">Simples Nacional</option>
+                      <option value="NORMAL">Regime Normal</option>
                     </select>
-                  </div>
+                  </label>
+                  <label className="block text-sm font-semibold">
+                    Ambiente
+                    <select value={companyDraft.defaultEnvironment} onChange={(event) => setCompanyDraft({ ...companyDraft, defaultEnvironment: event.target.value as "HOMOLOGACAO" | "PRODUCAO" })} className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                      <option value="HOMOLOGACAO">Homologação</option>
+                      <option value="PRODUCAO">Produção</option>
+                    </select>
+                  </label>
+                </div>
+                <button onClick={saveCompany} className="mt-6 rounded-lg bg-blue-700 px-5 py-3 font-black text-white">
+                  {isSavingCompany ? "Salvando..." : "Salvar configurações"}
+                </button>
+                <p className="mt-4 text-sm leading-6 text-slate-500">
+                  Para consultar documentos reais emitidos contra o CNPJ, use produção. Homologação serve para testes de emissão, não para puxar notas reais.
+                </p>
+              </div>
 
-                  <div className="grid grid-cols-2 gap-6">
-                    <div>
-                      <label className="block text-sm font-semibold text-slate-700 mb-2">Natureza da Operação</label>
-                      <input 
-                        type="text" 
-                        value={naturezaOperacao}
-                        onChange={(e) => setNaturezaOperacao(e.target.value)}
-                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none transition-all" 
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-slate-700 mb-2">CFOP da Operação</label>
-                      <select 
-                        value={cfop}
-                        onChange={(e) => setCfop(e.target.value)}
-                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none transition-all"
-                      >
-                        <option value="5202">5202 - Devolução de compra p/ comercialização (Dentro do Estado)</option>
-                        <option value="5201">5201 - Devolução de compra p/ industrialização</option>
-                        <option value="6202">6202 - Devolução de compra (Interestadual)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="pt-6 border-t border-slate-100 flex justify-end space-x-3">
-                    <button className="px-6 py-2.5 bg-slate-100 text-slate-600 hover:bg-slate-200 font-semibold rounded-xl transition-colors">
-                      Cancelar
+              <div className="rounded-lg border border-slate-200 bg-white p-8 shadow-sm">
+                <div className="flex items-center gap-3">
+                  <FileKey className="h-6 w-6 text-blue-600" />
+                  <h2 className="text-xl font-black">Certificado digital A1</h2>
+                </div>
+                <p className="mt-2 text-sm text-slate-500">Envie o arquivo .pfx ou .p12. O backend valida a senha e salva criptografado.</p>
+                <div className="mt-8 space-y-5">
+                  <input ref={certificateInputRef} type="file" accept=".pfx,.p12" className="hidden" onChange={uploadCertificate} />
+                  <Input label="Senha do certificado" type="password" value={certificatePassword} onChange={setCertificatePassword} />
+                  <div className="flex gap-3">
+                    <button onClick={() => certificateInputRef.current?.click()} className="rounded-lg bg-blue-700 px-5 py-3 font-black text-white">
+                      {isUploadingCertificate ? "Validando..." : "Enviar A1"}
                     </button>
-                    <button 
-                      onClick={handleGenerateReturn}
-                      disabled={isGeneratingReturn}
-                      className="px-6 py-2.5 bg-blue-600 text-white hover:bg-blue-700 disabled:bg-blue-400 font-semibold rounded-xl transition-colors shadow-md shadow-blue-600/20 flex items-center space-x-2"
-                    >
-                      {isGeneratingReturn ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                      <span>{isGeneratingReturn ? 'Transmitindo para SEFAZ...' : 'Emitir NF-e de Devolução'}</span>
-                    </button>
+                    <button onClick={removeCertificate} className="rounded-lg bg-slate-100 px-5 py-3 font-semibold text-slate-700">Remover ativo</button>
                   </div>
+                  <div className="rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600">{certificateStatus}</div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB: BOLETOS */}
-          {activeTab === 'boletos' && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 flex flex-col items-center justify-center py-20 text-center">
-              <div className="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mb-4">
-                <Receipt className="w-8 h-8 text-slate-400" />
-              </div>
-              <h3 className="text-xl font-bold text-slate-800">Módulo Financeiro</h3>
-              <p className="text-slate-500 max-w-md mt-2">
-                A conciliação de boletos (Integração Febraban) entrará na Fase 2.
-              </p>
+          {activeTab === "boletos" && (
+            <div className="flex h-96 flex-col items-center justify-center text-center">
+              <Receipt className="mb-4 h-12 w-12 text-slate-300" />
+              <h2 className="text-xl font-bold">Módulo financeiro</h2>
+              <p className="mt-2 text-slate-500">Boletos ficam fora do escopo fiscal inicial.</p>
             </div>
           )}
-          
-        </div>
+        </section>
       </main>
     </div>
   );
+}
+
+function AuthScreen(props: {
+  authMode: AuthMode;
+  setAuthMode: (mode: AuthMode) => void;
+  authForm: any;
+  setAuthForm: (value: any) => void;
+  submitAuth: () => void;
+  isAuthLoading: boolean;
+}) {
+  const { authMode, setAuthMode, authForm, setAuthForm, submitAuth, isAuthLoading } = props;
+
+  return (
+    <main className="min-h-screen overflow-hidden bg-[#050b2f] text-white">
+      <div className="grid min-h-screen grid-cols-1 lg:grid-cols-[1.05fr_0.95fr]">
+        <section className="relative hidden min-h-screen flex-col justify-between overflow-hidden px-10 py-10 lg:flex">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_18%,rgba(0,102,255,0.38),transparent_32%),linear-gradient(140deg,#00115d_0%,#050b2f_58%,#020617_100%)]" />
+          <div className="relative z-10 flex items-center gap-3">
+            <Image src="/arko-mark.png" alt="Arko" width={44} height={44} className="h-11 w-11 object-contain" priority />
+            <div>
+              <div className="text-lg font-bold tracking-wide">NFe Arko</div>
+              <div className="text-xs uppercase tracking-[0.24em] text-blue-100/70">Fiscal workspace</div>
+            </div>
+          </div>
+          <div className="relative z-10 max-w-xl">
+            <div className="mb-6 inline-flex rounded-full border border-white/15 bg-white/8 px-4 py-2 text-sm text-blue-50 backdrop-blur">
+              Consulta DF-e, XML e devolução em um fluxo seguro
+            </div>
+            <h1 className="text-5xl font-black leading-[1.02] tracking-tight">
+              Entre no painel fiscal sem perder controle do certificado.
+            </h1>
+            <p className="mt-6 max-w-lg text-base leading-7 text-blue-50/75">
+              Organize notas, consulte a SEFAZ pelo A1 e gere XMLs de devolução com rastreabilidade por empresa.
+            </p>
+          </div>
+          <div className="relative z-10 grid grid-cols-3 gap-3">
+            <AuthSignal label="A1 criptografado" value="AES-256" />
+            <AuthSignal label="Acesso" value="JWT" />
+            <AuthSignal label="Ambiente" value="NF-e 55" />
+          </div>
+        </section>
+
+        <section className="flex min-h-screen items-center justify-center bg-[#f7f9fc] px-5 py-8 text-slate-950">
+          <div className="w-full max-w-[460px]">
+            <div className="rounded-lg border border-slate-200 bg-white p-7 shadow-[0_28px_80px_rgba(15,23,42,0.12)]">
+              <div className="mb-7">
+                <div className="mb-4 flex w-full rounded-lg bg-slate-100 p-1">
+                  <button onClick={() => setAuthMode("login")} className={`flex-1 rounded-md px-4 py-2 text-sm font-bold transition ${authMode === "login" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500"}`}>Login</button>
+                  <button onClick={() => setAuthMode("register")} className={`flex-1 rounded-md px-4 py-2 text-sm font-bold transition ${authMode === "register" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500"}`}>Cadastro</button>
+                </div>
+                <h2 className="text-2xl font-black tracking-tight">{authMode === "login" ? "Acesse sua operação" : "Crie seu ambiente"}</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  {authMode === "login" ? "Continue de onde parou e sincronize suas notas com segurança." : "Cadastre a empresa para conectar certificado A1 e iniciar o controle fiscal."}
+                </p>
+              </div>
+              <div className="space-y-4">
+                {authMode === "register" && (
+                  <>
+                    <Input label="Nome" value={authForm.name} onChange={(value) => setAuthForm({ ...authForm, name: value })} />
+                    <Input label="Empresa" value={authForm.companyName} onChange={(value) => setAuthForm({ ...authForm, companyName: value })} />
+                    <div className="grid grid-cols-[1fr_96px] gap-3">
+                      <Input label="CNPJ" value={authForm.cnpj} onChange={(value) => setAuthForm({ ...authForm, cnpj: value })} />
+                      <Input label="UF" value={authForm.uf} onChange={(value) => setAuthForm({ ...authForm, uf: value.toUpperCase().slice(0, 2) })} />
+                    </div>
+                  </>
+                )}
+                <Input label="E-mail" value={authForm.email} onChange={(value) => setAuthForm({ ...authForm, email: value })} />
+                <Input label="Senha" type="password" value={authForm.password} onChange={(value) => setAuthForm({ ...authForm, password: value })} />
+                <button onClick={submitAuth} disabled={isAuthLoading} className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-3.5 font-black text-white shadow-lg shadow-blue-700/20 transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-blue-400">
+                  {isAuthLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {isAuthLoading ? "Validando acesso" : authMode === "login" ? "Entrar no painel" : "Criar conta segura"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+function BootScreen() {
+  return (
+    <main className="flex min-h-screen items-center justify-center overflow-hidden bg-[#00115d] text-white">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,102,255,0.42),transparent_34%),linear-gradient(140deg,#001fb8_0%,#00115d_45%,#020617_100%)]" />
+      <div className="relative flex flex-col items-center">
+        <div className="relative flex h-36 w-36 items-center justify-center rounded-full border border-white/10 bg-white/5 shadow-[0_0_80px_rgba(0,102,255,0.45)] backdrop-blur">
+          <div className="absolute inset-0 animate-ping rounded-full border border-blue-200/30" />
+          <Image src="/arko-mark.png" alt="Arko" width={96} height={96} className="h-24 w-24 object-contain" priority />
+        </div>
+        <div className="mt-8 text-xl font-black tracking-wide">NFe Arko</div>
+        <div className="mt-4 h-1.5 w-56 overflow-hidden rounded-full bg-white/10">
+          <div className="h-full w-1/2 animate-[loadingBar_1.2s_ease-in-out_infinite] rounded-full bg-white" />
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function AuthSignal({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-white/12 bg-white/8 p-4 backdrop-blur">
+      <div className="text-xs uppercase tracking-wide text-blue-100/60">{label}</div>
+      <div className="mt-2 text-lg font-black text-white">{value}</div>
+    </div>
+  );
+}
+
+function Input({ label, value, onChange, type = "text" }: { label: string; value: string; onChange: (value: string) => void; type?: string }) {
+  return (
+    <label className="block text-sm font-semibold">
+      {label}
+      <input type={type} value={value} onChange={(event) => onChange(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 outline-none focus:border-blue-500 focus:bg-white" />
+    </label>
+  );
+}
+
+function FilterInput({ icon, value, onChange, placeholder }: { icon: React.ReactNode; value: string; onChange: (value: string) => void; placeholder: string }) {
+  return (
+    <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500">
+      {React.cloneElement(icon as React.ReactElement<{ className?: string }>, { className: "h-4 w-4" })}
+      <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} className="w-full bg-transparent text-sm text-slate-800 outline-none" />
+    </label>
+  );
+}
+
+function Select({ value, onChange, children }: { value: string; onChange: (value: string) => void; children: React.ReactNode }) {
+  return <select value={value} onChange={(event) => onChange(event.target.value)} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 outline-none">{children}</select>;
+}
+
+function IconButton({ label, onClick, icon, color = "slate" }: { label: string; onClick: () => void; icon: React.ReactNode; color?: "slate" | "blue" | "green" }) {
+  const colors = {
+    slate: "bg-slate-100 text-slate-700",
+    blue: "bg-blue-700 text-white",
+    green: "bg-emerald-600 text-white",
+  };
+
+  return (
+    <button onClick={onClick} className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-black ${colors[color]}`}>
+      {React.cloneElement(icon as React.ReactElement<{ className?: string }>, { className: "h-4 w-4" })}
+      {label}
+    </button>
+  );
+}
+
+function NavButton({ active, icon, label, onClick }: { active: boolean; icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className={`flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left font-semibold ${active ? "bg-blue-700 text-white" : "hover:bg-white/8 hover:text-white"}`}>
+      {React.cloneElement(icon as React.ReactElement<{ className?: string }>, { className: "h-5 w-5" })}
+      {label}
+    </button>
+  );
+}
+
+function Metric({ label, value, tone }: { label: string; value: string; tone: "blue" | "white" }) {
+  return (
+    <div className={`rounded-lg border p-5 shadow-sm ${tone === "blue" ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 bg-white text-slate-950"}`}>
+      <div className={`text-sm font-semibold ${tone === "blue" ? "text-blue-100" : "text-slate-500"}`}>{label}</div>
+      <div className="mt-2 text-2xl font-black">{value}</div>
+    </div>
+  );
+}
+
+function InvoiceTable({ invoices }: { invoices: InvoiceRow[] }) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+      <table className="w-full text-left">
+        <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <tr>
+            <th className="px-5 py-4">Tipo</th>
+            <th className="px-5 py-4">Origem/Destino</th>
+            <th className="px-5 py-4">Chave</th>
+            <th className="px-5 py-4">Data</th>
+            <th className="px-5 py-4">Valor</th>
+            <th className="px-5 py-4">Status</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {invoices.length === 0 && (
+            <tr>
+              <td colSpan={6} className="px-5 py-12 text-center text-slate-400">Nenhuma nota encontrada para os filtros.</td>
+            </tr>
+          )}
+          {invoices.map((invoice) => (
+            <tr key={invoice.id} className="hover:bg-slate-50">
+              <td className="px-5 py-4"><Badge tone={invoice.type === "OUT" ? "orange" : "blue"}>{invoice.type === "OUT" ? "SAÍDA" : "ENTRADA"}</Badge></td>
+              <td className="px-5 py-4 font-semibold">{invoice.party}</td>
+              <td className="px-5 py-4"><code className="rounded bg-slate-100 px-2 py-1 text-xs">{invoice.key.slice(0, 22)}...</code></td>
+              <td className="px-5 py-4 text-sm text-slate-600">{invoice.date}</td>
+              <td className="px-5 py-4 font-semibold">{formatCurrency(invoice.rawValue)}</td>
+              <td className="px-5 py-4"><Status status={invoice.status} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Status({ status }: { status: string }) {
+  if (status === "XML_GENERATED") return <Badge tone="green">XML GERADO</Badge>;
+  if (status === "DRAFT") return <Badge tone="gray">RASCUNHO</Badge>;
+  if (status === "AUTHORIZED") {
+    return <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700"><CheckCircle2 className="h-3 w-3" /> AUTORIZADA</span>;
+  }
+  return <Badge tone="gray">{status}</Badge>;
+}
+
+function Badge({ children, tone }: { children: React.ReactNode; tone: "blue" | "orange" | "gray" | "green" }) {
+  const tones = {
+    blue: "bg-blue-50 text-blue-700",
+    orange: "bg-orange-50 text-orange-700",
+    gray: "bg-slate-100 text-slate-600",
+    green: "bg-emerald-50 text-emerald-700",
+  };
+  return <span className={`rounded px-2 py-1 text-xs font-bold ${tones[tone]}`}>{children}</span>;
+}
+
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 }
