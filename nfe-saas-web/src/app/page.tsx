@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const DEMO_TOKEN = "demo-session";
 
 type Tab = "notas" | "devolucoes" | "boletos" | "configuracoes";
 type AuthMode = "login" | "register";
@@ -54,6 +55,69 @@ type InvoiceRow = {
   status: string;
   type: "IN" | "OUT";
 };
+
+const demoCompany: CompanySettings = {
+  id: "demo-company",
+  companyName: "Arko Marketing Ltda",
+  cnpj: "12.345.678/0001-95",
+  uf: "SP",
+  stateRegistration: "123.456.789.110",
+  taxRegime: "SIMPLES",
+  defaultEnvironment: "PRODUCAO",
+  certificates: [{ validUntil: "2027-05-17T03:00:00.000Z", status: "ACTIVE", subjectCnpj: "12345678000195" }],
+};
+
+const demoSession: Session = {
+  accessToken: DEMO_TOKEN,
+  user: {
+    email: "demo@arkobrasil.com",
+    companyId: demoCompany.id,
+    company: demoCompany,
+  },
+};
+
+const demoInvoices: InvoiceRow[] = [
+  {
+    id: "demo-in-1",
+    key: "35260511222333000190550010000018471000018476",
+    party: "Fornecedor Alpha Tecnologia",
+    rawValue: 12890.5,
+    date: "06/05/2026",
+    issueDateIso: "2026-05-06T13:24:00.000Z",
+    status: "AUTHORIZED",
+    type: "IN",
+  },
+  {
+    id: "demo-in-2",
+    key: "35260544555666000110550010000009541000009549",
+    party: "Studio Criativo Norte",
+    rawValue: 3890,
+    date: "11/05/2026",
+    issueDateIso: "2026-05-11T10:15:00.000Z",
+    status: "AUTHORIZED",
+    type: "IN",
+  },
+  {
+    id: "demo-out-1",
+    key: "35260512345678000195550010000000311000000318",
+    party: "Cliente Beta Comercio",
+    rawValue: 7400,
+    date: "14/05/2026",
+    issueDateIso: "2026-05-14T16:42:00.000Z",
+    status: "AUTHORIZED",
+    type: "OUT",
+  },
+  {
+    id: "demo-dev-1",
+    key: "RETURN-35260511222333000190550010000018471000018476",
+    party: "Fornecedor Alpha Tecnologia",
+    rawValue: 1290.5,
+    date: "16/05/2026",
+    issueDateIso: "2026-05-16T09:20:00.000Z",
+    status: "XML_GENERATED",
+    type: "OUT",
+  },
+];
 
 export default function Dashboard() {
   const [isBooting, setIsBooting] = useState(true);
@@ -101,6 +165,7 @@ export default function Dashboard() {
   const xmlInputRef = useRef<HTMLInputElement>(null);
   const certificateInputRef = useRef<HTMLInputElement>(null);
   const companyId = session?.user.companyId || "";
+  const isDemo = session?.accessToken === DEMO_TOKEN;
 
   useEffect(() => {
     const timer = window.setTimeout(() => setIsBooting(false), 1200);
@@ -116,6 +181,21 @@ export default function Dashboard() {
     const headers = new Headers(init.headers);
     if (session?.accessToken) headers.set("Authorization", `Bearer ${session.accessToken}`);
     return fetch(`${API_URL}${input}`, { ...init, headers });
+  };
+
+  const startDemo = () => {
+    setSession(demoSession);
+    setCompany(demoCompany);
+    setCompanyDraft({
+      uf: demoCompany.uf || "",
+      stateRegistration: demoCompany.stateRegistration || "",
+      taxRegime: demoCompany.taxRegime || "SIMPLES",
+      defaultEnvironment: demoCompany.defaultEnvironment || "PRODUCAO",
+    });
+    setInvoices(demoInvoices);
+    setCertificateStatus("A1 demo ativo ate 17/05/2027");
+    window.localStorage.setItem("nfe-arko-session", JSON.stringify(demoSession));
+    window.localStorage.setItem("nfe-arko-demo-invoices", JSON.stringify(demoInvoices));
   };
 
   const mapDocument = (doc: any): InvoiceRow => {
@@ -188,9 +268,24 @@ export default function Dashboard() {
     setInvoices([]);
     setCompany(null);
     window.localStorage.removeItem("nfe-arko-session");
+    window.localStorage.removeItem("nfe-arko-demo-invoices");
   };
 
   const loadCompany = async () => {
+    if (isDemo) {
+      const saved = window.localStorage.getItem("nfe-arko-demo-invoices");
+      setCompany(demoCompany);
+      setCompanyDraft({
+        uf: demoCompany.uf || "",
+        stateRegistration: demoCompany.stateRegistration || "",
+        taxRegime: demoCompany.taxRegime || "SIMPLES",
+        defaultEnvironment: demoCompany.defaultEnvironment || "PRODUCAO",
+      });
+      setCertificateStatus("A1 demo ativo ate 17/05/2027");
+      setInvoices(saved ? JSON.parse(saved) : demoInvoices);
+      return;
+    }
+
     const response = await authFetch("/tenants");
     const result = await response.json();
     if (!response.ok) return;
@@ -212,6 +307,14 @@ export default function Dashboard() {
   const saveCompany = async () => {
     setIsSavingCompany(true);
     try {
+      if (isDemo) {
+        const updatedCompany = { ...demoCompany, ...companyDraft } as CompanySettings;
+        setCompany(updatedCompany);
+        window.localStorage.setItem("nfe-arko-session", JSON.stringify({ ...demoSession, user: { ...demoSession.user, company: updatedCompany } }));
+        alert("Configuracoes fiscais salvas no modo demo.");
+        return;
+      }
+
       const response = await authFetch("/tenants", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -229,6 +332,12 @@ export default function Dashboard() {
   };
 
   const loadInvoices = async () => {
+    if (isDemo) {
+      const saved = window.localStorage.getItem("nfe-arko-demo-invoices");
+      setInvoices(saved ? JSON.parse(saved) : demoInvoices);
+      return;
+    }
+
     const response = await authFetch(`/documents?companyId=${companyId}`);
     const result = await response.json();
     if (!response.ok) {
@@ -241,6 +350,13 @@ export default function Dashboard() {
   const syncDfe = async () => {
     setIsSyncingDfe(true);
     try {
+      if (isDemo) {
+        await new Promise((resolve) => window.setTimeout(resolve, 800));
+        alert("Consulta DF-e demo concluida. Encontrados: 4. Salvos: 4.");
+        setInvoices((current) => (current.length ? current : demoInvoices));
+        return;
+      }
+
       const response = await authFetch(`/companies/${companyId}/dfe/sync`, { method: "POST" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Erro ao consultar SEFAZ.");
@@ -263,6 +379,26 @@ export default function Dashboard() {
     formData.append("companyId", companyId);
 
     try {
+      if (isDemo) {
+        const demoXmlInvoice: InvoiceRow = {
+          id: `demo-upload-${Date.now()}`,
+          key: `352605123456780001955500100000${String(Date.now()).slice(-8)}100000000`,
+          party: file.name.replace(/\.xml$/i, "") || "XML importado",
+          rawValue: 2190,
+          date: new Date().toLocaleDateString("pt-BR"),
+          issueDateIso: new Date().toISOString(),
+          status: "AUTHORIZED",
+          type: "IN",
+        };
+        setInvoices((current) => {
+          const next = [demoXmlInvoice, ...current];
+          window.localStorage.setItem("nfe-arko-demo-invoices", JSON.stringify(next));
+          return next;
+        });
+        alert("XML processado no modo demo.");
+        return;
+      }
+
       const response = await authFetch("/documents/upload-xml", {
         method: "POST",
         body: formData,
@@ -287,6 +423,30 @@ export default function Dashboard() {
 
     setIsGeneratingReturn(true);
     try {
+      if (isDemo) {
+        const original = invoices.find((invoice) => invoice.id === selectedInvoiceId);
+        if (!original) throw new Error("Nota original nao encontrada.");
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        const generated: InvoiceRow = {
+          id: `demo-return-${Date.now()}`,
+          key: `RETURN-${original.key}`,
+          party: original.party,
+          rawValue: original.rawValue,
+          date: new Date().toLocaleDateString("pt-BR"),
+          issueDateIso: new Date().toISOString(),
+          status: "XML_GENERATED",
+          type: "OUT",
+        };
+        setInvoices((current) => {
+          const next = [generated, ...current];
+          window.localStorage.setItem("nfe-arko-demo-invoices", JSON.stringify(next));
+          return next;
+        });
+        alert("XML de devolucao gerado no modo demo. Falta assinar/transmitir para autorizar na SEFAZ.");
+        setActiveTab("notas");
+        return;
+      }
+
       const response = await authFetch(`/documents/${selectedInvoiceId}/return-invoice`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -318,6 +478,13 @@ export default function Dashboard() {
     formData.append("password", certificatePassword);
 
     try {
+      if (isDemo) {
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        setCertificateStatus("A1 demo validado e criptografado ate 17/05/2027");
+        alert("Certificado A1 validado no modo demo.");
+        return;
+      }
+
       const response = await authFetch(`/companies/${companyId}/certificate`, {
         method: "POST",
         body: formData,
@@ -336,6 +503,11 @@ export default function Dashboard() {
   };
 
   const removeCertificate = async () => {
+    if (isDemo) {
+      setCertificateStatus("Certificado demo removido.");
+      return;
+    }
+
     const response = await authFetch(`/companies/${companyId}/certificate`, { method: "DELETE" });
     const result = await response.json();
     if (!response.ok) {
@@ -355,6 +527,7 @@ export default function Dashboard() {
         authForm={authForm}
         setAuthForm={setAuthForm}
         submitAuth={submitAuth}
+        startDemo={startDemo}
         isAuthLoading={isAuthLoading}
       />
     );
@@ -386,6 +559,7 @@ export default function Dashboard() {
           <div className="mt-2 text-xs leading-5 text-blue-100/60">
             DF-e real exige produção. XML manual e geração de devolução funcionam no fluxo interno.
           </div>
+          {isDemo && <div className="mt-3 rounded bg-blue-500/20 px-2 py-1 text-xs font-bold text-blue-100">Modo demo para apresentacao</div>}
         </div>
       </aside>
 
@@ -569,9 +743,10 @@ function AuthScreen(props: {
   authForm: any;
   setAuthForm: (value: any) => void;
   submitAuth: () => void;
+  startDemo: () => void;
   isAuthLoading: boolean;
 }) {
-  const { authMode, setAuthMode, authForm, setAuthForm, submitAuth, isAuthLoading } = props;
+  const { authMode, setAuthMode, authForm, setAuthForm, submitAuth, startDemo, isAuthLoading } = props;
 
   return (
     <main className="min-h-screen overflow-hidden bg-[#050b2f] text-white">
@@ -633,6 +808,12 @@ function AuthScreen(props: {
                   {isAuthLoading && <Loader2 className="h-4 w-4 animate-spin" />}
                   {isAuthLoading ? "Validando acesso" : authMode === "login" ? "Entrar no painel" : "Criar conta segura"}
                 </button>
+                <button onClick={startDemo} className="flex w-full items-center justify-center gap-2 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 font-black text-blue-700 transition hover:bg-blue-100">
+                  Abrir demo para entrevista
+                </button>
+                <p className="text-center text-xs leading-5 text-slate-400">
+                  Use o demo para apresentar o produto sem depender da API fiscal publica.
+                </p>
               </div>
             </div>
           </div>
