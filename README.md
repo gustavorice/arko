@@ -1,53 +1,42 @@
-# NFe Arko - MVP
+# NFe Arko
 
-SaaS B2B para gestao de NF-e modelo 55. O MVP atual cobre cadastro de empresa, upload manual de XML, leitura basica da nota, rascunho de devolucao e custodia inicial de certificado A1.
+SaaS para operacoes fiscais com foco em NF-e: consulta DF-e, organizacao de documentos, upload de XML, certificado A1 e geracao de XML de devolucao.
 
-## O que funciona agora
+Demo online: [https://arko-tan.vercel.app](https://arko-tan.vercel.app)
 
-- Cadastro/listagem de empresas via API.
-- Upload manual de XML `nfeProc`.
-- Consulta real de DF-e via `NFeDistribuicaoDFe` usando certificado A1. Para documentos reais do CNPJ, a empresa deve estar em ambiente `PRODUCAO`.
-- Validacao basica de chave de acesso e pertencimento ao CNPJ da empresa.
-- Listagem de documentos por empresa.
-- Criacao de rascunho de NF-e de devolucao.
-- Upload de certificado A1 `.pfx/.p12` com senha.
-- Validacao basica do PFX, validade e senha.
-- Armazenamento criptografado do PFX e da senha.
-- Controle de NSU por empresa em `DFeSyncState`.
-- Salvamento de resumo `resNFe` e XML completo quando retornado pela SEFAZ.
+Na tela inicial, use **Abrir demo para entrevista** para acessar o painel com dados de exemplo.
 
-## O que ainda nao e emissao fiscal real
+## Stack
 
-- Manifestacao do destinatario.
-- Assinatura XMLDSig.
-- Transmissao para SEFAZ.
-- DANFE/PDF.
-- Autenticacao e isolamento multi-tenant com usuario logado.
+- Frontend: Next.js, React, Tailwind CSS
+- Backend: NestJS, Prisma, PostgreSQL/Supabase
+- Fiscal: certificado A1, `NFeDistribuicaoDFe`, armazenamento de XML e controle de NSU
+- Deploy: Vercel para o frontend; backend preparado para deploy via Docker/Render/Railway/Fly
 
-Notas de devolucao criadas no MVP ficam com status `DRAFT`. Elas ainda nao sao assinadas nem autorizadas pela SEFAZ.
+## Funcionalidades
 
-## Ambiente
+- Login e cadastro com JWT.
+- Painel fiscal com filtros por mes, ano, tipo, status e busca.
+- Upload de XML `nfeProc`.
+- Consulta real de DF-e em ambiente `PRODUCAO` com certificado A1.
+- Cadastro e validacao de certificado `.pfx/.p12`.
+- Armazenamento criptografado do certificado e senha.
+- Geracao de XML de NF-e de devolucao com `finNFe=4` e `NFref`.
+- Modo demo para apresentacao sem depender da API publica.
 
-Crie `nfe-saas-api/.env`:
+## Observacoes fiscais
 
-```env
-DATABASE_URL="postgresql://root:rootpassword@localhost:5432/nfe_saas_db"
-DIRECT_URL="postgresql://root:rootpassword@localhost:5432/nfe_saas_db"
-ENCRYPTION_KEY="troque-por-uma-chave-forte-com-32-ou-mais-caracteres"
-JWT_SECRET="troque-por-outra-chave-forte-com-32-ou-mais-caracteres"
-JWT_EXPIRES_IN="8h"
-CORS_ORIGIN="http://localhost:3000"
-```
+Consulta de documentos reais do CNPJ exige:
 
-Com Supabase, use a connection string pooler em `DATABASE_URL` e a direct connection em `DIRECT_URL`.
+- Certificado digital A1 valido.
+- Empresa configurada em ambiente `PRODUCAO`.
+- UF/CNPJ corretos.
 
-Crie `nfe-saas-web/.env.local`:
+Homologacao nao retorna notas reais emitidas contra o CNPJ.
 
-```env
-NEXT_PUBLIC_API_URL="http://localhost:3001"
-```
+A geracao de devolucao hoje cria o XML fiscal e salva o documento como `XML_GENERATED`. A etapa de autorizacao completa ainda exige assinatura XMLDSig e transmissao para a SEFAZ.
 
-## Rodar
+## Rodar localmente
 
 API:
 
@@ -66,52 +55,38 @@ npm ci
 npm run dev
 ```
 
-## Endpoints principais
+Variavel do frontend:
 
-- `POST /auth/register`
-- `POST /auth/login`
-- `GET /auth/me`
-- `GET /tenants`
-- `POST /documents/upload-xml`
-- `GET /documents?companyId=<id>`
-- `POST /documents/:id/return-invoice`
-- `POST /companies/:companyId/certificate`
-- `GET /companies/:companyId/certificate`
-- `DELETE /companies/:companyId/certificate`
-- `POST /companies/:companyId/dfe/sync`
+```env
+NEXT_PUBLIC_API_URL="http://localhost:3001"
+```
 
-Todos os endpoints fiscais exigem `Authorization: Bearer <token>`.
+Variaveis principais da API:
+
+```env
+DATABASE_URL="postgresql://..."
+DIRECT_URL="postgresql://..."
+ENCRYPTION_KEY="troque-por-uma-chave-forte"
+JWT_SECRET="troque-por-outra-chave-forte"
+JWT_EXPIRES_IN="8h"
+CORS_ORIGIN="http://localhost:3000"
+```
 
 ## Deploy
 
-Arquivos prontos:
+O frontend esta publicado na Vercel:
 
-- `nfe-saas-api/Dockerfile`
-- `nfe-saas-web/Dockerfile`
-- `docker-compose.prod.example.yml`
-- `render.yaml`
-- `.env.production.example`
+[https://arko-tan.vercel.app](https://arko-tan.vercel.app)
 
-Antes de subir, configure:
+Para producao completa, publique tambem a API e configure no projeto da Vercel:
 
-- `DATABASE_URL` e `DIRECT_URL` do Postgres/Supabase.
-- `ENCRYPTION_KEY` forte e persistente. Se trocar, certificados salvos deixam de abrir.
-- `JWT_SECRET` forte e diferente da chave de criptografia.
-- `CORS_ORIGIN` com o dominio do frontend.
-- `NEXT_PUBLIC_API_URL` com o dominio da API.
+```env
+NEXT_PUBLIC_API_URL="https://sua-api.com"
+```
 
-Em deploy novo, rode as migrations antes de liberar o app:
+Depois rode as migrations no ambiente da API:
 
 ```bash
 cd nfe-saas-api
 npx prisma migrate deploy
 ```
-
-## Proximos passos fiscais
-
-1. Implementar autenticacao e RBAC.
-2. Mover a consulta DF-e para worker com fila e backoff para evitar consumo indevido.
-3. Implementar manifestacao do destinatario.
-4. Implementar assinatura e transmissao de NF-e de devolucao em homologacao.
-5. Gerar DANFE a partir do XML autorizado.
-6. Mover XML completo para storage seguro ou criptografia dedicada em repouso.
