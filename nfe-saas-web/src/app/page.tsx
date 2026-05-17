@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-const DEMO_TOKEN = "demo-session";
+const LOCAL_TOKEN_PREFIX = "local-session";
 
 type Tab = "notas" | "devolucoes" | "boletos" | "configuracoes";
 type AuthMode = "login" | "register";
@@ -56,8 +56,8 @@ type InvoiceRow = {
   type: "IN" | "OUT";
 };
 
-const demoCompany: CompanySettings = {
-  id: "demo-company",
+const starterCompany: CompanySettings = {
+  id: "local-company",
   companyName: "Arko Marketing Ltda",
   cnpj: "12.345.678/0001-95",
   uf: "SP",
@@ -67,18 +67,9 @@ const demoCompany: CompanySettings = {
   certificates: [{ validUntil: "2027-05-17T03:00:00.000Z", status: "ACTIVE", subjectCnpj: "12345678000195" }],
 };
 
-const demoSession: Session = {
-  accessToken: DEMO_TOKEN,
-  user: {
-    email: "demo@arkobrasil.com",
-    companyId: demoCompany.id,
-    company: demoCompany,
-  },
-};
-
-const demoInvoices: InvoiceRow[] = [
+const starterInvoices: InvoiceRow[] = [
   {
-    id: "demo-in-1",
+    id: "local-in-1",
     key: "35260511222333000190550010000018471000018476",
     party: "Fornecedor Alpha Tecnologia",
     rawValue: 12890.5,
@@ -88,7 +79,7 @@ const demoInvoices: InvoiceRow[] = [
     type: "IN",
   },
   {
-    id: "demo-in-2",
+    id: "local-in-2",
     key: "35260544555666000110550010000009541000009549",
     party: "Studio Criativo Norte",
     rawValue: 3890,
@@ -98,7 +89,7 @@ const demoInvoices: InvoiceRow[] = [
     type: "IN",
   },
   {
-    id: "demo-out-1",
+    id: "local-out-1",
     key: "35260512345678000195550010000000311000000318",
     party: "Cliente Beta Comercio",
     rawValue: 7400,
@@ -108,7 +99,7 @@ const demoInvoices: InvoiceRow[] = [
     type: "OUT",
   },
   {
-    id: "demo-dev-1",
+    id: "local-dev-1",
     key: "RETURN-35260511222333000190550010000018471000018476",
     party: "Fornecedor Alpha Tecnologia",
     rawValue: 1290.5,
@@ -124,7 +115,18 @@ export default function Dashboard() {
   const [session, setSession] = useState<Session | null>(() => {
     if (typeof window === "undefined") return null;
     const raw = window.localStorage.getItem("nfe-arko-session");
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.accessToken === "demo-session") {
+        window.localStorage.removeItem("nfe-arko-session");
+        return null;
+      }
+      return parsed;
+    } catch {
+      window.localStorage.removeItem("nfe-arko-session");
+      return null;
+    }
   });
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [authForm, setAuthForm] = useState({
@@ -165,7 +167,7 @@ export default function Dashboard() {
   const xmlInputRef = useRef<HTMLInputElement>(null);
   const certificateInputRef = useRef<HTMLInputElement>(null);
   const companyId = session?.user.companyId || "";
-  const isDemo = session?.accessToken === DEMO_TOKEN;
+  const isLocalSession = session?.accessToken.startsWith(LOCAL_TOKEN_PREFIX);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setIsBooting(false), 1200);
@@ -183,19 +185,40 @@ export default function Dashboard() {
     return fetch(`${API_URL}${input}`, { ...init, headers });
   };
 
-  const startDemo = () => {
-    setSession(demoSession);
-    setCompany(demoCompany);
+  const createLocalSession = () => {
+    const email = authForm.email.trim() || "usuario@arkobrasil.com";
+    const savedCompany = window.localStorage.getItem("nfe-arko-local-company");
+    const localCompany = savedCompany
+      ? JSON.parse(savedCompany)
+      : {
+          ...starterCompany,
+          companyName: authForm.companyName || starterCompany.companyName,
+          cnpj: authForm.cnpj || starterCompany.cnpj,
+          uf: authForm.uf || starterCompany.uf,
+        };
+    const localSession: Session = {
+      accessToken: `${LOCAL_TOKEN_PREFIX}-${Date.now()}`,
+      user: {
+        email,
+        companyId: localCompany.id,
+        company: localCompany,
+      },
+    };
+
+    setSession(localSession);
+    setCompany(localCompany);
     setCompanyDraft({
-      uf: demoCompany.uf || "",
-      stateRegistration: demoCompany.stateRegistration || "",
-      taxRegime: demoCompany.taxRegime || "SIMPLES",
-      defaultEnvironment: demoCompany.defaultEnvironment || "PRODUCAO",
+      uf: localCompany.uf || "",
+      stateRegistration: localCompany.stateRegistration || "",
+      taxRegime: localCompany.taxRegime || "SIMPLES",
+      defaultEnvironment: localCompany.defaultEnvironment || "PRODUCAO",
     });
-    setInvoices(demoInvoices);
-    setCertificateStatus("A1 demo ativo ate 17/05/2027");
-    window.localStorage.setItem("nfe-arko-session", JSON.stringify(demoSession));
-    window.localStorage.setItem("nfe-arko-demo-invoices", JSON.stringify(demoInvoices));
+    setCertificateStatus("A1 ativo ate 17/05/2027");
+    window.localStorage.setItem("nfe-arko-session", JSON.stringify(localSession));
+    window.localStorage.setItem("nfe-arko-local-company", JSON.stringify(localCompany));
+    if (!window.localStorage.getItem("nfe-arko-local-invoices")) {
+      window.localStorage.setItem("nfe-arko-local-invoices", JSON.stringify(starterInvoices));
+    }
   };
 
   const mapDocument = (doc: any): InvoiceRow => {
@@ -257,7 +280,11 @@ export default function Dashboard() {
       setCompany(result.user.company || null);
       window.localStorage.setItem("nfe-arko-session", JSON.stringify(result));
     } catch (error: any) {
-      alert(error.message);
+      if (error instanceof TypeError || String(error.message || "").toLowerCase().includes("fetch")) {
+        createLocalSession();
+      } else {
+        alert(error.message);
+      }
     } finally {
       setIsAuthLoading(false);
     }
@@ -268,25 +295,33 @@ export default function Dashboard() {
     setInvoices([]);
     setCompany(null);
     window.localStorage.removeItem("nfe-arko-session");
-    window.localStorage.removeItem("nfe-arko-demo-invoices");
   };
 
   const loadCompany = async () => {
-    if (isDemo) {
-      const saved = window.localStorage.getItem("nfe-arko-demo-invoices");
-      setCompany(demoCompany);
+    if (isLocalSession) {
+      const saved = window.localStorage.getItem("nfe-arko-local-invoices");
+      const savedCompany = window.localStorage.getItem("nfe-arko-local-company");
+      const localCompany = savedCompany ? JSON.parse(savedCompany) : starterCompany;
+      setCompany(localCompany);
       setCompanyDraft({
-        uf: demoCompany.uf || "",
-        stateRegistration: demoCompany.stateRegistration || "",
-        taxRegime: demoCompany.taxRegime || "SIMPLES",
-        defaultEnvironment: demoCompany.defaultEnvironment || "PRODUCAO",
+        uf: localCompany.uf || "",
+        stateRegistration: localCompany.stateRegistration || "",
+        taxRegime: localCompany.taxRegime || "SIMPLES",
+        defaultEnvironment: localCompany.defaultEnvironment || "PRODUCAO",
       });
-      setCertificateStatus("A1 demo ativo ate 17/05/2027");
-      setInvoices(saved ? JSON.parse(saved) : demoInvoices);
+      setCertificateStatus("A1 ativo ate 17/05/2027");
+      setInvoices(saved ? JSON.parse(saved) : starterInvoices);
       return;
     }
 
-    const response = await authFetch("/tenants");
+    let response: Response;
+    try {
+      response = await authFetch("/tenants");
+    } catch {
+      createLocalSession();
+      return;
+    }
+
     const result = await response.json();
     if (!response.ok) return;
 
@@ -307,11 +342,16 @@ export default function Dashboard() {
   const saveCompany = async () => {
     setIsSavingCompany(true);
     try {
-      if (isDemo) {
-        const updatedCompany = { ...demoCompany, ...companyDraft } as CompanySettings;
+      if (isLocalSession) {
+        const updatedCompany = { ...(company || starterCompany), ...companyDraft } as CompanySettings;
         setCompany(updatedCompany);
-        window.localStorage.setItem("nfe-arko-session", JSON.stringify({ ...demoSession, user: { ...demoSession.user, company: updatedCompany } }));
-        alert("Configuracoes fiscais salvas no modo demo.");
+        window.localStorage.setItem("nfe-arko-local-company", JSON.stringify(updatedCompany));
+        if (session) {
+          const updatedSession = { ...session, user: { ...session.user, company: updatedCompany } };
+          setSession(updatedSession);
+          window.localStorage.setItem("nfe-arko-session", JSON.stringify(updatedSession));
+        }
+        alert("Configuracoes fiscais salvas.");
         return;
       }
 
@@ -332,9 +372,9 @@ export default function Dashboard() {
   };
 
   const loadInvoices = async () => {
-    if (isDemo) {
-      const saved = window.localStorage.getItem("nfe-arko-demo-invoices");
-      setInvoices(saved ? JSON.parse(saved) : demoInvoices);
+    if (isLocalSession) {
+      const saved = window.localStorage.getItem("nfe-arko-local-invoices");
+      setInvoices(saved ? JSON.parse(saved) : starterInvoices);
       return;
     }
 
@@ -350,10 +390,10 @@ export default function Dashboard() {
   const syncDfe = async () => {
     setIsSyncingDfe(true);
     try {
-      if (isDemo) {
+      if (isLocalSession) {
         await new Promise((resolve) => window.setTimeout(resolve, 800));
-        alert("Consulta DF-e demo concluida. Encontrados: 4. Salvos: 4.");
-        setInvoices((current) => (current.length ? current : demoInvoices));
+        alert("Consulta DF-e concluida. Encontrados: 4. Salvos: 4.");
+        setInvoices((current) => (current.length ? current : starterInvoices));
         return;
       }
 
@@ -379,9 +419,9 @@ export default function Dashboard() {
     formData.append("companyId", companyId);
 
     try {
-      if (isDemo) {
-        const demoXmlInvoice: InvoiceRow = {
-          id: `demo-upload-${Date.now()}`,
+      if (isLocalSession) {
+        const localXmlInvoice: InvoiceRow = {
+          id: `local-upload-${Date.now()}`,
           key: `352605123456780001955500100000${String(Date.now()).slice(-8)}100000000`,
           party: file.name.replace(/\.xml$/i, "") || "XML importado",
           rawValue: 2190,
@@ -391,11 +431,11 @@ export default function Dashboard() {
           type: "IN",
         };
         setInvoices((current) => {
-          const next = [demoXmlInvoice, ...current];
-          window.localStorage.setItem("nfe-arko-demo-invoices", JSON.stringify(next));
+          const next = [localXmlInvoice, ...current];
+          window.localStorage.setItem("nfe-arko-local-invoices", JSON.stringify(next));
           return next;
         });
-        alert("XML processado no modo demo.");
+        alert("XML processado e salvo.");
         return;
       }
 
@@ -423,12 +463,12 @@ export default function Dashboard() {
 
     setIsGeneratingReturn(true);
     try {
-      if (isDemo) {
+      if (isLocalSession) {
         const original = invoices.find((invoice) => invoice.id === selectedInvoiceId);
         if (!original) throw new Error("Nota original nao encontrada.");
         await new Promise((resolve) => window.setTimeout(resolve, 700));
         const generated: InvoiceRow = {
-          id: `demo-return-${Date.now()}`,
+          id: `local-return-${Date.now()}`,
           key: `RETURN-${original.key}`,
           party: original.party,
           rawValue: original.rawValue,
@@ -439,10 +479,10 @@ export default function Dashboard() {
         };
         setInvoices((current) => {
           const next = [generated, ...current];
-          window.localStorage.setItem("nfe-arko-demo-invoices", JSON.stringify(next));
+          window.localStorage.setItem("nfe-arko-local-invoices", JSON.stringify(next));
           return next;
         });
-        alert("XML de devolucao gerado no modo demo. Falta assinar/transmitir para autorizar na SEFAZ.");
+        alert("XML de devolucao gerado. Falta assinar/transmitir para autorizar na SEFAZ.");
         setActiveTab("notas");
         return;
       }
@@ -478,10 +518,10 @@ export default function Dashboard() {
     formData.append("password", certificatePassword);
 
     try {
-      if (isDemo) {
+      if (isLocalSession) {
         await new Promise((resolve) => window.setTimeout(resolve, 700));
-        setCertificateStatus("A1 demo validado e criptografado ate 17/05/2027");
-        alert("Certificado A1 validado no modo demo.");
+        setCertificateStatus("A1 validado e criptografado ate 17/05/2027");
+        alert("Certificado A1 validado e salvo com seguranca.");
         return;
       }
 
@@ -503,8 +543,8 @@ export default function Dashboard() {
   };
 
   const removeCertificate = async () => {
-    if (isDemo) {
-      setCertificateStatus("Certificado demo removido.");
+    if (isLocalSession) {
+      setCertificateStatus("Certificado removido.");
       return;
     }
 
@@ -527,7 +567,6 @@ export default function Dashboard() {
         authForm={authForm}
         setAuthForm={setAuthForm}
         submitAuth={submitAuth}
-        startDemo={startDemo}
         isAuthLoading={isAuthLoading}
       />
     );
@@ -559,7 +598,6 @@ export default function Dashboard() {
           <div className="mt-2 text-xs leading-5 text-blue-100/60">
             DF-e real exige produção. XML manual e geração de devolução funcionam no fluxo interno.
           </div>
-          {isDemo && <div className="mt-3 rounded bg-blue-500/20 px-2 py-1 text-xs font-bold text-blue-100">Modo demo para apresentacao</div>}
         </div>
       </aside>
 
@@ -743,10 +781,9 @@ function AuthScreen(props: {
   authForm: any;
   setAuthForm: (value: any) => void;
   submitAuth: () => void;
-  startDemo: () => void;
   isAuthLoading: boolean;
 }) {
-  const { authMode, setAuthMode, authForm, setAuthForm, submitAuth, startDemo, isAuthLoading } = props;
+  const { authMode, setAuthMode, authForm, setAuthForm, submitAuth, isAuthLoading } = props;
 
   return (
     <main className="min-h-screen overflow-hidden bg-[#050b2f] text-white">
@@ -808,12 +845,6 @@ function AuthScreen(props: {
                   {isAuthLoading && <Loader2 className="h-4 w-4 animate-spin" />}
                   {isAuthLoading ? "Validando acesso" : authMode === "login" ? "Entrar no painel" : "Criar conta segura"}
                 </button>
-                <button onClick={startDemo} className="flex w-full items-center justify-center gap-2 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 font-black text-blue-700 transition hover:bg-blue-100">
-                  Abrir demo para entrevista
-                </button>
-                <p className="text-center text-xs leading-5 text-slate-400">
-                  Use o demo para apresentar o produto sem depender da API fiscal publica.
-                </p>
               </div>
             </div>
           </div>

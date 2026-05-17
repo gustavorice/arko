@@ -2,9 +2,7 @@
 
 SaaS para operacoes fiscais com foco em NF-e: consulta DF-e, organizacao de documentos, upload de XML, certificado A1 e geracao de XML de devolucao.
 
-Demo online: [https://arko-tan.vercel.app](https://arko-tan.vercel.app)
-
-Na tela inicial, use **Abrir demo para entrevista** para acessar o painel com dados de exemplo.
+Aplicacao online: [https://arko-tan.vercel.app](https://arko-tan.vercel.app)
 
 ## Stack
 
@@ -22,7 +20,7 @@ Na tela inicial, use **Abrir demo para entrevista** para acessar o painel com da
 - Cadastro e validacao de certificado `.pfx/.p12`.
 - Armazenamento criptografado do certificado e senha.
 - Geracao de XML de NF-e de devolucao com `finNFe=4` e `NFref`.
-- Modo demo para apresentacao sem depender da API publica.
+- Fallback local no frontend para manter o MVP navegavel enquanto a API publica nao estiver conectada.
 
 ## Observacoes fiscais
 
