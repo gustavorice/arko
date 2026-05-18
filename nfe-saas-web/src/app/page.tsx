@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-const LOCAL_TOKEN_PREFIX = "local-session";
 
 type Tab = "notas" | "devolucoes" | "boletos" | "configuracoes";
 type AuthMode = "login" | "register";
@@ -55,60 +54,6 @@ type InvoiceRow = {
   status: string;
   type: "IN" | "OUT";
 };
-
-const starterCompany: CompanySettings = {
-  id: "local-company",
-  companyName: "Arko Marketing Ltda",
-  cnpj: "12.345.678/0001-95",
-  uf: "SP",
-  stateRegistration: "123.456.789.110",
-  taxRegime: "SIMPLES",
-  defaultEnvironment: "PRODUCAO",
-  certificates: [{ validUntil: "2027-05-17T03:00:00.000Z", status: "ACTIVE", subjectCnpj: "12345678000195" }],
-};
-
-const starterInvoices: InvoiceRow[] = [
-  {
-    id: "local-in-1",
-    key: "35260511222333000190550010000018471000018476",
-    party: "Fornecedor Alpha Tecnologia",
-    rawValue: 12890.5,
-    date: "06/05/2026",
-    issueDateIso: "2026-05-06T13:24:00.000Z",
-    status: "AUTHORIZED",
-    type: "IN",
-  },
-  {
-    id: "local-in-2",
-    key: "35260544555666000110550010000009541000009549",
-    party: "Studio Criativo Norte",
-    rawValue: 3890,
-    date: "11/05/2026",
-    issueDateIso: "2026-05-11T10:15:00.000Z",
-    status: "AUTHORIZED",
-    type: "IN",
-  },
-  {
-    id: "local-out-1",
-    key: "35260512345678000195550010000000311000000318",
-    party: "Cliente Beta Comercio",
-    rawValue: 7400,
-    date: "14/05/2026",
-    issueDateIso: "2026-05-14T16:42:00.000Z",
-    status: "AUTHORIZED",
-    type: "OUT",
-  },
-  {
-    id: "local-dev-1",
-    key: "RETURN-35260511222333000190550010000018471000018476",
-    party: "Fornecedor Alpha Tecnologia",
-    rawValue: 1290.5,
-    date: "16/05/2026",
-    issueDateIso: "2026-05-16T09:20:00.000Z",
-    status: "XML_GENERATED",
-    type: "OUT",
-  },
-];
 
 export default function Dashboard() {
   const [isBooting, setIsBooting] = useState(true);
@@ -167,7 +112,6 @@ export default function Dashboard() {
   const xmlInputRef = useRef<HTMLInputElement>(null);
   const certificateInputRef = useRef<HTMLInputElement>(null);
   const companyId = session?.user.companyId || "";
-  const isLocalSession = session?.accessToken.startsWith(LOCAL_TOKEN_PREFIX);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setIsBooting(false), 1200);
@@ -183,42 +127,6 @@ export default function Dashboard() {
     const headers = new Headers(init.headers);
     if (session?.accessToken) headers.set("Authorization", `Bearer ${session.accessToken}`);
     return fetch(`${API_URL}${input}`, { ...init, headers });
-  };
-
-  const createLocalSession = () => {
-    const email = authForm.email.trim() || "usuario@arkobrasil.com";
-    const savedCompany = window.localStorage.getItem("nfe-arko-local-company");
-    const localCompany = savedCompany
-      ? JSON.parse(savedCompany)
-      : {
-          ...starterCompany,
-          companyName: authForm.companyName || starterCompany.companyName,
-          cnpj: authForm.cnpj || starterCompany.cnpj,
-          uf: authForm.uf || starterCompany.uf,
-        };
-    const localSession: Session = {
-      accessToken: `${LOCAL_TOKEN_PREFIX}-${Date.now()}`,
-      user: {
-        email,
-        companyId: localCompany.id,
-        company: localCompany,
-      },
-    };
-
-    setSession(localSession);
-    setCompany(localCompany);
-    setCompanyDraft({
-      uf: localCompany.uf || "",
-      stateRegistration: localCompany.stateRegistration || "",
-      taxRegime: localCompany.taxRegime || "SIMPLES",
-      defaultEnvironment: localCompany.defaultEnvironment || "PRODUCAO",
-    });
-    setCertificateStatus("A1 ativo ate 17/05/2027");
-    window.localStorage.setItem("nfe-arko-session", JSON.stringify(localSession));
-    window.localStorage.setItem("nfe-arko-local-company", JSON.stringify(localCompany));
-    if (!window.localStorage.getItem("nfe-arko-local-invoices")) {
-      window.localStorage.setItem("nfe-arko-local-invoices", JSON.stringify(starterInvoices));
-    }
   };
 
   const mapDocument = (doc: any): InvoiceRow => {
@@ -280,11 +188,7 @@ export default function Dashboard() {
       setCompany(result.user.company || null);
       window.localStorage.setItem("nfe-arko-session", JSON.stringify(result));
     } catch (error: any) {
-      if (error instanceof TypeError || String(error.message || "").toLowerCase().includes("fetch")) {
-        createLocalSession();
-      } else {
-        alert(error.message);
-      }
+      alert(error.message || "Nao foi possivel conectar a API.");
     } finally {
       setIsAuthLoading(false);
     }
@@ -298,27 +202,12 @@ export default function Dashboard() {
   };
 
   const loadCompany = async () => {
-    if (isLocalSession) {
-      const saved = window.localStorage.getItem("nfe-arko-local-invoices");
-      const savedCompany = window.localStorage.getItem("nfe-arko-local-company");
-      const localCompany = savedCompany ? JSON.parse(savedCompany) : starterCompany;
-      setCompany(localCompany);
-      setCompanyDraft({
-        uf: localCompany.uf || "",
-        stateRegistration: localCompany.stateRegistration || "",
-        taxRegime: localCompany.taxRegime || "SIMPLES",
-        defaultEnvironment: localCompany.defaultEnvironment || "PRODUCAO",
-      });
-      setCertificateStatus("A1 ativo ate 17/05/2027");
-      setInvoices(saved ? JSON.parse(saved) : starterInvoices);
-      return;
-    }
-
     let response: Response;
     try {
       response = await authFetch("/tenants");
     } catch {
-      createLocalSession();
+      logout();
+      alert("Sessao expirada ou API indisponivel. Entre novamente.");
       return;
     }
 
@@ -342,19 +231,6 @@ export default function Dashboard() {
   const saveCompany = async () => {
     setIsSavingCompany(true);
     try {
-      if (isLocalSession) {
-        const updatedCompany = { ...(company || starterCompany), ...companyDraft } as CompanySettings;
-        setCompany(updatedCompany);
-        window.localStorage.setItem("nfe-arko-local-company", JSON.stringify(updatedCompany));
-        if (session) {
-          const updatedSession = { ...session, user: { ...session.user, company: updatedCompany } };
-          setSession(updatedSession);
-          window.localStorage.setItem("nfe-arko-session", JSON.stringify(updatedSession));
-        }
-        alert("Configuracoes fiscais salvas.");
-        return;
-      }
-
       const response = await authFetch("/tenants", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -372,12 +248,6 @@ export default function Dashboard() {
   };
 
   const loadInvoices = async () => {
-    if (isLocalSession) {
-      const saved = window.localStorage.getItem("nfe-arko-local-invoices");
-      setInvoices(saved ? JSON.parse(saved) : starterInvoices);
-      return;
-    }
-
     const response = await authFetch(`/documents?companyId=${companyId}`);
     const result = await response.json();
     if (!response.ok) {
@@ -390,13 +260,6 @@ export default function Dashboard() {
   const syncDfe = async () => {
     setIsSyncingDfe(true);
     try {
-      if (isLocalSession) {
-        await new Promise((resolve) => window.setTimeout(resolve, 800));
-        alert("Consulta DF-e concluida. Encontrados: 4. Salvos: 4.");
-        setInvoices((current) => (current.length ? current : starterInvoices));
-        return;
-      }
-
       const response = await authFetch(`/companies/${companyId}/dfe/sync`, { method: "POST" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Erro ao consultar SEFAZ.");
@@ -419,26 +282,6 @@ export default function Dashboard() {
     formData.append("companyId", companyId);
 
     try {
-      if (isLocalSession) {
-        const localXmlInvoice: InvoiceRow = {
-          id: `local-upload-${Date.now()}`,
-          key: `352605123456780001955500100000${String(Date.now()).slice(-8)}100000000`,
-          party: file.name.replace(/\.xml$/i, "") || "XML importado",
-          rawValue: 2190,
-          date: new Date().toLocaleDateString("pt-BR"),
-          issueDateIso: new Date().toISOString(),
-          status: "AUTHORIZED",
-          type: "IN",
-        };
-        setInvoices((current) => {
-          const next = [localXmlInvoice, ...current];
-          window.localStorage.setItem("nfe-arko-local-invoices", JSON.stringify(next));
-          return next;
-        });
-        alert("XML processado e salvo.");
-        return;
-      }
-
       const response = await authFetch("/documents/upload-xml", {
         method: "POST",
         body: formData,
@@ -463,30 +306,6 @@ export default function Dashboard() {
 
     setIsGeneratingReturn(true);
     try {
-      if (isLocalSession) {
-        const original = invoices.find((invoice) => invoice.id === selectedInvoiceId);
-        if (!original) throw new Error("Nota original nao encontrada.");
-        await new Promise((resolve) => window.setTimeout(resolve, 700));
-        const generated: InvoiceRow = {
-          id: `local-return-${Date.now()}`,
-          key: `RETURN-${original.key}`,
-          party: original.party,
-          rawValue: original.rawValue,
-          date: new Date().toLocaleDateString("pt-BR"),
-          issueDateIso: new Date().toISOString(),
-          status: "XML_GENERATED",
-          type: "OUT",
-        };
-        setInvoices((current) => {
-          const next = [generated, ...current];
-          window.localStorage.setItem("nfe-arko-local-invoices", JSON.stringify(next));
-          return next;
-        });
-        alert("XML de devolucao gerado. Falta assinar/transmitir para autorizar na SEFAZ.");
-        setActiveTab("notas");
-        return;
-      }
-
       const response = await authFetch(`/documents/${selectedInvoiceId}/return-invoice`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -518,13 +337,6 @@ export default function Dashboard() {
     formData.append("password", certificatePassword);
 
     try {
-      if (isLocalSession) {
-        await new Promise((resolve) => window.setTimeout(resolve, 700));
-        setCertificateStatus("A1 validado e criptografado ate 17/05/2027");
-        alert("Certificado A1 validado e salvo com seguranca.");
-        return;
-      }
-
       const response = await authFetch(`/companies/${companyId}/certificate`, {
         method: "POST",
         body: formData,
@@ -543,11 +355,6 @@ export default function Dashboard() {
   };
 
   const removeCertificate = async () => {
-    if (isLocalSession) {
-      setCertificateStatus("Certificado removido.");
-      return;
-    }
-
     const response = await authFetch(`/companies/${companyId}/certificate`, { method: "DELETE" });
     const result = await response.json();
     if (!response.ok) {

@@ -4,12 +4,14 @@ SaaS para operacoes fiscais com foco em NF-e: consulta DF-e, organizacao de docu
 
 Aplicacao online: [https://arko-tan.vercel.app](https://arko-tan.vercel.app)
 
+API online: [https://arko-api.vercel.app](https://arko-api.vercel.app)
+
 ## Stack
 
 - Frontend: Next.js, React, Tailwind CSS
 - Backend: NestJS, Prisma, PostgreSQL/Supabase
 - Fiscal: certificado A1, `NFeDistribuicaoDFe`, armazenamento de XML e controle de NSU
-- Deploy: Vercel para o frontend; backend preparado para deploy via Docker/Render/Railway/Fly
+- Deploy: Vercel para frontend e API Nest serverless
 
 ## Funcionalidades
 
@@ -20,7 +22,7 @@ Aplicacao online: [https://arko-tan.vercel.app](https://arko-tan.vercel.app)
 - Cadastro e validacao de certificado `.pfx/.p12`.
 - Armazenamento criptografado do certificado e senha.
 - Geracao de XML de NF-e de devolucao com `finNFe=4` e `NFref`.
-- Fallback local no frontend para manter o MVP navegavel enquanto a API publica nao estiver conectada.
+- API publica conectada ao Supabase para login, cadastro, documentos, certificado e DF-e.
 
 ## Observacoes fiscais
 
@@ -76,13 +78,17 @@ O frontend esta publicado na Vercel:
 
 [https://arko-tan.vercel.app](https://arko-tan.vercel.app)
 
-Para producao completa, publique tambem a API e configure no projeto da Vercel:
+API publicada na Vercel:
+
+[https://arko-api.vercel.app](https://arko-api.vercel.app)
+
+No projeto do frontend, configure:
 
 ```env
-NEXT_PUBLIC_API_URL="https://sua-api.com"
+NEXT_PUBLIC_API_URL="https://arko-api.vercel.app"
 ```
 
-Depois rode as migrations no ambiente da API:
+Em um banco novo, rode as migrations antes de liberar o app:
 
 ```bash
 cd nfe-saas-api
